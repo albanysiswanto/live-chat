@@ -39,6 +39,11 @@ fn main() -> eframe::Result<()> {
             .with_min_inner_size([640.0, 420.0])
             .with_title("Live Chat Reader")
             .with_transparent(true),
+        // The reader draws flat 2D content: no depth, stencil or MSAA buffers
+        // are needed, and skipping them keeps the GPU footprint minimal.
+        depth_buffer: 0,
+        stencil_buffer: 0,
+        multisampling: 0,
         ..Default::default()
     };
 

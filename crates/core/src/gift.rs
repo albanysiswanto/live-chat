@@ -96,6 +96,14 @@ impl GiftBook {
         self.lines.iter()
     }
 
+    /// Line at `index`, counting from the oldest.
+    ///
+    /// Constant time, so a virtualised list can fetch only the rows it draws.
+    #[must_use]
+    pub fn get(&self, index: usize) -> Option<&GiftLine> {
+        self.lines.get(index)
+    }
+
     /// The newest line, if any.
     #[must_use]
     pub fn last(&self) -> Option<&GiftLine> {

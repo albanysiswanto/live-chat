@@ -1,22 +1,45 @@
 //! Profile picture cache with a memory and a disk layer.
 //!
-//! Downloads happen on short-lived worker threads so the UI thread never
-//! blocks. Decoded pictures are uploaded as egui textures and kept in memory;
-//! the raw bytes are also written to `~/.cache/live-chat/avatars` so a restart
-//! does not re-download everything.
+//! Memory is kept deliberately small:
+//!
+//! * pictures are decoded straight to [`AVATAR_SIZE`] pixels, so a texture costs
+//!   `AVATAR_SIZE² × 4` bytes no matter how large the original was;
+//! * at most [`MAX_TEXTURES`] textures are resident, evicted least-recently-used
+//!   first;
+//! * downloads share one HTTP client and a two-thread pool with a small stack,
+//!   instead of one client and one thread per picture.
+//!
+//! Decoded pictures are uploaded as egui textures; the raw bytes are also
+//! written to `~/.cache/live-chat/avatars` so a restart does not re-download
+//! everything.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Mutex, OnceLock};
 
 use egui::{ColorImage, TextureHandle, TextureOptions};
 use sha2::{Digest, Sha256};
 
 /// Edge length the pictures are resized to before being uploaded.
-const AVATAR_SIZE: u32 = 64;
+///
+/// The feed draws avatars at 28 points; 48 pixels covers a 1.5× scale factor
+/// with room to spare while keeping each texture at 9 KiB.
+const AVATAR_SIZE: u32 = 48;
 
-/// Maximum number of textures kept in memory.
-const MAX_TEXTURES: usize = 400;
+/// Maximum number of textures kept in memory (≈1.1 MiB at [`AVATAR_SIZE`]).
+const MAX_TEXTURES: usize = 128;
+
+/// Maximum number of remembered failures, so a room full of broken URLs cannot
+/// grow the set without bound.
+const MAX_FAILURES: usize = 256;
+
+/// Number of download workers.
+const WORKERS: usize = 2;
+
+/// Stack size of a download worker. Decoding is shallow, so the default 8 MiB
+/// reservation would be pure waste.
+const WORKER_STACK: usize = 256 * 1024;
 
 /// Directory (inside the XDG cache dir) holding downloaded pictures.
 const CACHE_DIR_NAME: &str = "live-chat/avatars";
@@ -27,12 +50,74 @@ struct Loaded {
     image: Option<ColorImage>,
 }
 
+/// One unit of work for the download pool.
+struct Job {
+    url: String,
+    dir: Option<PathBuf>,
+    reply: Sender<Loaded>,
+}
+
+/// Shared download pool, created on first use.
+fn pool() -> &'static Sender<Job> {
+    static POOL: OnceLock<Sender<Job>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        let rx = std::sync::Arc::new(Mutex::new(rx));
+        for index in 0..WORKERS {
+            let rx = std::sync::Arc::clone(&rx);
+            let spawned = std::thread::Builder::new()
+                .name(format!("avatar-{index}"))
+                .stack_size(WORKER_STACK)
+                .spawn(move || loop {
+                    let job = {
+                        let guard = rx.lock().unwrap_or_else(|err| err.into_inner());
+                        guard.recv()
+                    };
+                    let Ok(job) = job else { break };
+                    let image = load_avatar(job.dir.as_deref(), &job.url);
+                    let _ = job.reply.send(Loaded {
+                        url: job.url,
+                        image,
+                    });
+                });
+            if spawned.is_err() {
+                break;
+            }
+        }
+        tx
+    })
+}
+
+/// Shared HTTP client: one connection pool and one TLS configuration for every
+/// picture instead of one per download.
+fn client() -> Option<&'static reqwest::blocking::Client> {
+    static CLIENT: OnceLock<Option<reqwest::blocking::Client>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::blocking::Client::builder()
+                .user_agent("Mozilla/5.0 (X11; Linux x86_64) live-chat/0.1")
+                .timeout(std::time::Duration::from_secs(10))
+                .pool_max_idle_per_host(2)
+                .build()
+                .ok()
+        })
+        .as_ref()
+}
+
+/// A texture plus the frame it was last drawn on, used for LRU eviction.
+struct Resident {
+    texture: TextureHandle,
+    used: u32,
+}
+
 /// Two-level cache for profile pictures.
 pub struct AvatarCache {
     dir: Option<PathBuf>,
-    textures: HashMap<String, TextureHandle>,
+    textures: HashMap<String, Resident>,
     failed: HashSet<String>,
+    failed_order: VecDeque<String>,
     pending: HashSet<String>,
+    frame: u32,
     tx: Sender<Loaded>,
     rx: Receiver<Loaded>,
 }
@@ -65,7 +150,9 @@ impl AvatarCache {
             dir,
             textures: HashMap::new(),
             failed: HashSet::new(),
+            failed_order: VecDeque::new(),
             pending: HashSet::new(),
+            frame: 0,
             tx,
             rx,
         }
@@ -94,51 +181,77 @@ impl AvatarCache {
     /// Returns `None` while the picture is still loading or when it could not
     /// be loaded; the caller should draw a placeholder in that case.
     pub fn texture(&mut self, ctx: &egui::Context, url: &str) -> Option<TextureHandle> {
-        self.poll(ctx);
+        if !self.pending.is_empty() {
+            self.poll(ctx);
+        }
 
-        if let Some(texture) = self.textures.get(url) {
-            return Some(texture.clone());
+        let frame = self.frame;
+        if let Some(resident) = self.textures.get_mut(url) {
+            resident.used = frame;
+            return Some(resident.texture.clone());
         }
         if self.failed.contains(url) || self.pending.contains(url) {
             return None;
         }
 
         self.pending.insert(url.to_owned());
-        let tx = self.tx.clone();
-        let dir = self.dir.clone();
-        let url_owned = url.to_owned();
-        std::thread::Builder::new()
-            .name("avatar-loader".to_owned())
-            .spawn(move || {
-                let image = load_avatar(dir.as_deref(), &url_owned);
-                let _ = tx.send(Loaded {
-                    url: url_owned,
-                    image,
-                });
-            })
-            .ok();
-
+        let job = Job {
+            url: url.to_owned(),
+            dir: self.dir.clone(),
+            reply: self.tx.clone(),
+        };
+        if pool().send(job).is_err() {
+            self.pending.remove(url);
+        }
         None
     }
 
     /// Upload every picture that finished loading since the last call.
+    ///
+    /// Call this once per frame; [`Self::texture`] also calls it lazily.
     pub fn poll(&mut self, ctx: &egui::Context) {
+        self.frame = self.frame.wrapping_add(1);
         while let Ok(loaded) = self.rx.try_recv() {
             self.pending.remove(&loaded.url);
             match loaded.image {
-                Some(image) => {
-                    if self.textures.len() >= MAX_TEXTURES {
-                        self.textures.clear();
-                    }
-                    let texture = ctx.load_texture(
-                        format!("avatar:{}", loaded.url),
-                        image,
-                        TextureOptions::LINEAR,
-                    );
-                    self.textures.insert(loaded.url, texture);
-                }
-                None => {
-                    self.failed.insert(loaded.url);
+                Some(image) => self.insert(ctx, loaded.url, image),
+                None => self.remember_failure(loaded.url),
+            }
+        }
+    }
+
+    fn insert(&mut self, ctx: &egui::Context, url: String, image: ColorImage) {
+        if self.textures.len() >= MAX_TEXTURES {
+            self.evict_one();
+        }
+        let texture = ctx.load_texture(format!("avatar:{url}"), image, TextureOptions::LINEAR);
+        self.textures.insert(
+            url,
+            Resident {
+                texture,
+                used: self.frame,
+            },
+        );
+    }
+
+    /// Drop the least recently drawn texture.
+    fn evict_one(&mut self) {
+        let victim = self
+            .textures
+            .iter()
+            .min_by_key(|(_, resident)| resident.used)
+            .map(|(url, _)| url.clone());
+        if let Some(url) = victim {
+            self.textures.remove(&url);
+        }
+    }
+
+    fn remember_failure(&mut self, url: String) {
+        if self.failed.insert(url.clone()) {
+            self.failed_order.push_back(url);
+            while self.failed_order.len() > MAX_FAILURES {
+                if let Some(old) = self.failed_order.pop_front() {
+                    self.failed.remove(&old);
                 }
             }
         }
@@ -148,6 +261,7 @@ impl AvatarCache {
     pub fn clear(&mut self) {
         self.textures.clear();
         self.failed.clear();
+        self.failed_order.clear();
     }
 }
 
@@ -179,15 +293,7 @@ fn load_avatar(dir: Option<&Path>, url: &str) -> Option<ColorImage> {
 }
 
 fn download(url: &str) -> Option<Vec<u8>> {
-    let response = reqwest::blocking::Client::builder()
-        .user_agent("Mozilla/5.0 (X11; Linux x86_64) live-chat/0.1")
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .ok()?
-        .get(url)
-        .send()
-        .ok()?;
-
+    let response = client()?.get(url).send().ok()?;
     if !response.status().is_success() {
         return None;
     }
@@ -256,5 +362,42 @@ mod tests {
         // must not schedule again.
         assert!(cache.texture(&ctx, "http://127.0.0.1:1/none.png").is_none());
         assert!(cache.pending.contains("http://127.0.0.1:1/none.png"));
+    }
+
+    #[test]
+    fn failures_are_bounded() {
+        let mut cache = AvatarCache::new(None);
+        for index in 0..(MAX_FAILURES + 40) {
+            cache.remember_failure(format!("https://example.test/{index}.png"));
+        }
+        assert_eq!(cache.failed.len(), MAX_FAILURES);
+        assert_eq!(cache.failed_order.len(), MAX_FAILURES);
+        // The oldest entries were dropped, the newest kept.
+        assert!(!cache.failed.contains("https://example.test/0.png"));
+        assert!(cache
+            .failed
+            .contains(&format!("https://example.test/{}.png", MAX_FAILURES + 39)));
+    }
+
+    #[test]
+    fn eviction_drops_the_least_recently_used_texture() {
+        let ctx = egui::Context::default();
+        let mut cache = AvatarCache::new(None);
+        let image = ColorImage::filled([2, 2], egui::Color32::RED);
+
+        for index in 0..MAX_TEXTURES {
+            cache.insert(&ctx, format!("u{index}"), image.clone());
+        }
+        assert_eq!(cache.len(), MAX_TEXTURES);
+
+        // Touch everything except the first entry, then force one eviction.
+        for index in 1..MAX_TEXTURES {
+            cache.frame += 1;
+            let _ = cache.texture(&ctx, &format!("u{index}"));
+        }
+        cache.insert(&ctx, "fresh".to_owned(), image);
+        assert_eq!(cache.len(), MAX_TEXTURES);
+        assert!(!cache.textures.contains_key("u0"));
+        assert!(cache.textures.contains_key("fresh"));
     }
 }

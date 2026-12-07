@@ -185,51 +185,81 @@ impl LiveChatApp {
     }
 
     fn header(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("header").show(ctx, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("TikTok user").small().weak());
-                let edit = ui.add(
-                    egui::TextEdit::singleline(&mut self.username_input)
-                        .hint_text("username")
-                        .desired_width(200.0),
-                );
-                let submitted = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let frame = egui::Frame::new()
+            .fill(ctx.style().visuals.panel_fill)
+            .inner_margin(egui::Margin::symmetric(12, 8));
+        egui::TopBottomPanel::top("header")
+            .frame(frame)
+            .show(ctx, |ui| {
+                self.header_row(ui);
+                ui.add_space(8.0);
+                self.stats_row(ui);
+            });
+    }
 
-                if self.controller.is_connected() {
-                    if ui.button("Disconnect").clicked() {
-                        self.disconnect();
-                    }
-                } else if ui.button("Connect").clicked() || submitted {
-                    self.connect(ctx);
+    /// Brand, connection controls and status, on one aligned line.
+    fn header_row(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Live Chat Reader").strong().size(15.0));
+            ui.add_space(14.0);
+
+            ui.label(RichText::new("TikTok user").small().weak());
+            let edit = widgets::text_field(ui, &mut self.username_input, "username", 180.0);
+            let submitted = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+
+            if self.controller.is_connected() {
+                if ui.button("Disconnect").clicked() {
+                    self.disconnect();
                 }
+            } else if ui.button("Connect").clicked() || submitted {
+                self.connect(ui.ctx());
+            }
 
-                let (text, colour) = self.status();
+            let (text, colour) = self.status();
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .button("⚙")
+                    .on_hover_text("Layout, theme and appearance")
+                    .clicked()
+                {
+                    self.show_settings = !self.show_settings;
+                }
+                ui.add_space(6.0);
                 widgets::status_pill(ui, &text, colour);
-
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .button("⚙")
-                        .on_hover_text("Layout, theme and appearance")
-                        .clicked()
-                    {
-                        self.show_settings = !self.show_settings;
-                    }
-                });
             });
+        });
+    }
 
-            ui.add_space(6.0);
-            let stats = self.state.stats();
-            ui.horizontal(|ui| {
-                widgets::stat(ui, "👁", "Viewers", stats.viewers);
-                ui.separator();
-                widgets::stat(ui, "📈", "Peak", stats.peak_viewers);
-                ui.separator();
-                widgets::stat(ui, "❤", "Likes", stats.likes);
-                ui.separator();
-                widgets::stat(ui, "💎", "Diamonds", stats.diamonds);
-            });
-            ui.add_space(4.0);
+    /// Four equally wide statistic cards on a fixed grid.
+    fn stats_row(&mut self, ui: &mut egui::Ui) {
+        let stats = self.state.stats();
+        let gap = 8.0;
+        let card = ((ui.available_width() - gap * 3.0) / 4.0).max(90.0);
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            widgets::stat_card(
+                ui,
+                "👁",
+                "Viewers",
+                widgets::format_count(stats.viewers),
+                card,
+            );
+            widgets::stat_card(
+                ui,
+                "📈",
+                "Peak",
+                widgets::format_count(stats.peak_viewers),
+                card,
+            );
+            widgets::stat_card(ui, "❤", "Likes", widgets::format_count(stats.likes), card);
+            widgets::stat_card(
+                ui,
+                "💎",
+                "Diamonds",
+                widgets::format_count(stats.diamonds),
+                card,
+            );
         });
     }
 
@@ -242,91 +272,110 @@ impl LiveChatApp {
             .open(&mut open)
             .resizable(false)
             .collapsible(false)
+            .default_width(340.0)
             .show(ctx, |ui| {
-                ui.label(RichText::new("Layout").strong());
-                ui.horizontal(|ui| {
-                    for mode in [LayoutMode::Horizontal, LayoutMode::Vertical] {
-                        if ui
-                            .selectable_label(self.config.ui.layout.mode == mode, mode.label())
-                            .clicked()
-                        {
-                            self.config.ui.layout.mode = mode;
-                            self.config_dirty = true;
-                        }
-                    }
-                });
+                egui::Grid::new("settings-grid")
+                    .num_columns(2)
+                    .spacing([14.0, 10.0])
+                    .show(ui, |ui| {
+                        ui.label("Layout");
+                        ui.horizontal(|ui| {
+                            for mode in [LayoutMode::Horizontal, LayoutMode::Vertical] {
+                                if ui
+                                    .selectable_label(
+                                        self.config.ui.layout.mode == mode,
+                                        mode.label(),
+                                    )
+                                    .clicked()
+                                {
+                                    self.config.ui.layout.mode = mode;
+                                    self.config_dirty = true;
+                                }
+                            }
+                        });
+                        ui.end_row();
 
-                ui.add_space(6.0);
-                ui.label(RichText::new("Theme").strong());
-                ui.horizontal(|ui| {
-                    for mode in [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark] {
+                        ui.label("Theme");
+                        ui.horizontal(|ui| {
+                            for mode in [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark] {
+                                if ui
+                                    .selectable_label(
+                                        self.config.ui.theme.mode == mode,
+                                        mode.label(),
+                                    )
+                                    .clicked()
+                                {
+                                    self.config.ui.theme.mode = mode;
+                                    self.style_dirty = true;
+                                    self.config_dirty = true;
+                                }
+                            }
+                        });
+                        ui.end_row();
+
+                        ui.label("Panels");
+                        ui.horizontal(|ui| {
+                            for panel in [PanelId::Chat, PanelId::Gifts] {
+                                let mut visible = self.config.ui.layout.is_visible(panel);
+                                if ui.checkbox(&mut visible, panel.label()).changed() {
+                                    self.config.ui.layout.set_visible(panel, visible);
+                                    self.config_dirty = true;
+                                }
+                            }
+                            if ui.button("⇄ Swap").clicked() {
+                                self.config.ui.layout.swap();
+                                self.config_dirty = true;
+                            }
+                        });
+                        ui.end_row();
+
+                        ui.label("Font size");
                         if ui
-                            .selectable_label(self.config.ui.theme.mode == mode, mode.label())
-                            .clicked()
+                            .add(
+                                egui::Slider::new(
+                                    &mut self.config.ui.font_scale,
+                                    MIN_FONT_SCALE..=MAX_FONT_SCALE,
+                                )
+                                .fixed_decimals(2),
+                            )
+                            .changed()
                         {
-                            self.config.ui.theme.mode = mode;
                             self.style_dirty = true;
                             self.config_dirty = true;
                         }
-                    }
-                });
+                        ui.end_row();
 
-                ui.add_space(6.0);
-                ui.label(RichText::new("Panels").strong());
-                ui.horizontal(|ui| {
-                    for panel in [PanelId::Chat, PanelId::Gifts] {
-                        let mut visible = self.config.ui.layout.is_visible(panel);
-                        if ui.checkbox(&mut visible, panel.label()).changed() {
-                            self.config.ui.layout.set_visible(panel, visible);
+                        ui.label("Opacity");
+                        if ui
+                            .add(
+                                egui::Slider::new(
+                                    &mut self.config.window.opacity,
+                                    MIN_OPACITY..=MAX_OPACITY,
+                                )
+                                .fixed_decimals(2),
+                            )
+                            .changed()
+                        {
+                            self.style_dirty = true;
                             self.config_dirty = true;
                         }
-                    }
-                    if ui.button("⇄ Swap").clicked() {
-                        self.config.ui.layout.swap();
-                        self.config_dirty = true;
-                    }
-                });
+                        ui.end_row();
 
-                ui.add_space(6.0);
-                ui.label(RichText::new("Appearance").strong());
-                if ui
-                    .add(
-                        egui::Slider::new(
-                            &mut self.config.ui.font_scale,
-                            MIN_FONT_SCALE..=MAX_FONT_SCALE,
-                        )
-                        .text("Font size"),
-                    )
-                    .changed()
-                {
-                    self.style_dirty = true;
-                    self.config_dirty = true;
-                }
-                if ui
-                    .add(
-                        egui::Slider::new(
-                            &mut self.config.window.opacity,
-                            MIN_OPACITY..=MAX_OPACITY,
-                        )
-                        .text("Opacity"),
-                    )
-                    .changed()
-                {
-                    self.style_dirty = true;
-                    self.config_dirty = true;
-                }
-                if ui
-                    .add(
-                        egui::Slider::new(
-                            &mut self.config.ui.layout.split_ratio,
-                            MIN_SPLIT_RATIO..=MAX_SPLIT_RATIO,
-                        )
-                        .text("Split"),
-                    )
-                    .changed()
-                {
-                    self.config_dirty = true;
-                }
+                        ui.label("Split");
+                        if ui
+                            .add(
+                                egui::Slider::new(
+                                    &mut self.config.ui.layout.split_ratio,
+                                    MIN_SPLIT_RATIO..=MAX_SPLIT_RATIO,
+                                )
+                                .fixed_decimals(2),
+                            )
+                            .changed()
+                        {
+                            self.config_dirty = true;
+                        }
+                        ui.end_row();
+                    });
             });
         self.show_settings = open;
     }
@@ -343,16 +392,24 @@ impl LiveChatApp {
         }
     }
 
+    /// Padding and background shared by every panel.
+    fn panel_frame(ctx: &egui::Context) -> egui::Frame {
+        egui::Frame::new()
+            .fill(ctx.style().visuals.panel_fill)
+            .inner_margin(egui::Margin::symmetric(10, 8))
+    }
+
     fn panels(&mut self, ctx: &egui::Context) {
         let layout = self.config.ui.layout.clone();
         let visible: Vec<PanelId> = [layout.first(), layout.second()]
             .into_iter()
             .filter(|panel| layout.is_visible(*panel))
             .collect();
+        let frame = Self::panel_frame(ctx);
 
         match visible.as_slice() {
             [] => {
-                egui::CentralPanel::default().show(ctx, |ui| {
+                egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
                     ui.centered_and_justified(|ui| {
                         ui.label(
                             RichText::new("All panels are hidden — enable one in settings.").weak(),
@@ -362,7 +419,9 @@ impl LiveChatApp {
             }
             [only] => {
                 let only = *only;
-                egui::CentralPanel::default().show(ctx, |ui| self.draw_panel(ui, only));
+                egui::CentralPanel::default()
+                    .frame(frame)
+                    .show(ctx, |ui| self.draw_panel(ui, only));
             }
             [first, second] => {
                 let (first, second) = (*first, *second);
@@ -371,22 +430,28 @@ impl LiveChatApp {
                     LayoutMode::Horizontal => {
                         let available = ctx.available_rect().width().max(1.0);
                         let response = egui::SidePanel::left("panel-first")
+                            .frame(frame)
                             .resizable(true)
                             .default_width(available * ratio)
                             .width_range(MIN_PANEL_SIZE..=(available - MIN_PANEL_SIZE).max(160.0))
                             .show(ctx, |ui| self.draw_panel(ui, first));
                         self.remember_ratio(response.response.rect.width() / available, ratio);
-                        egui::CentralPanel::default().show(ctx, |ui| self.draw_panel(ui, second));
+                        egui::CentralPanel::default()
+                            .frame(Self::panel_frame(ctx))
+                            .show(ctx, |ui| self.draw_panel(ui, second));
                     }
                     LayoutMode::Vertical => {
                         let available = ctx.available_rect().height().max(1.0);
                         let response = egui::TopBottomPanel::top("panel-first")
+                            .frame(frame)
                             .resizable(true)
                             .default_height(available * ratio)
                             .height_range(MIN_PANEL_SIZE..=(available - MIN_PANEL_SIZE).max(160.0))
                             .show(ctx, |ui| self.draw_panel(ui, first));
                         self.remember_ratio(response.response.rect.height() / available, ratio);
-                        egui::CentralPanel::default().show(ctx, |ui| self.draw_panel(ui, second));
+                        egui::CentralPanel::default()
+                            .frame(Self::panel_frame(ctx))
+                            .show(ctx, |ui| self.draw_panel(ui, second));
                     }
                 }
             }

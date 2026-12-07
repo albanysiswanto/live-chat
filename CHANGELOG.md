@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Memory footprint** — the avatar cache is now a hard-bounded LRU of 128
+  textures at 48×48 px (≈1.2 MiB) instead of 400 at 64×64 px (≈6.5 MiB), and
+  the failure set is capped at 256 entries with FIFO eviction instead of
+  growing without limit.
+- **Avatar downloads** — a single shared HTTP client and a two-thread pool with
+  256 KiB stacks replace one `reqwest::Client` and one 8 MiB-stack OS thread
+  per avatar.
+- **Rendering** — the chat and gift feeds are virtualised with
+  `ScrollArea::show_rows`, so only the visible rows are laid out each frame
+  instead of all 500 messages and 200 gifts.
+- **Window** — the depth buffer, stencil buffer and multisampling are disabled,
+  and the Tokio runtime uses 512 KiB thread stacks.
+- **Header** — rebuilt as a two-row grid: a toolbar row (brand, username field,
+  connect button, status pill, settings) and a four-column row of fixed-size
+  stat cards. The username field is now exactly as tall as the buttons.
+- **Panels** — every panel uses the same frame and inner margin, and the chat
+  and gift rows are laid out on explicit column rectangles so avatars, names
+  and the right-aligned gift cost line up across rows.
+- **Settings** — the settings window is a two-column grid with aligned labels
+  and controls.
+
+### Fixed
+
+- Stat cards no longer staircase downwards when the header is laid out inside
+  an `egui::Grid`.
+- Gift rows no longer collapse their columns to the content width, which left
+  the diamond cost floating in the middle of the panel.
+
 ## [0.1.0] - 2026-12-07
 
 First public release. Everything below is new.

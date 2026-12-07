@@ -21,12 +21,13 @@ there is no login, no cookie jar and no account of any kind.
 |---|---|
 | **Connect by username** | `@name` or `name`, no login. Status shows *connecting*, *live*, *offline*, *reconnecting* and *error*. |
 | **Auto-reconnect** | Exponential backoff with jitter (1 s → 60 s) so a flaky network or a rate limit never hammers TikTok. |
-| **Stats header** | Current viewers, peak viewers, total likes and earned diamonds. Reset on every new connection. |
+| **Stats header** | A four-card grid: current viewers, peak viewers, total likes and earned diamonds. Reset on every new connection. |
 | **Live chat** | Avatar, username and message. Auto-scrolls, pauses while you scroll up, keeps the last 500 messages. |
 | **Gifts** | Avatar, username, gift name, repeat (combo) count and diamond cost. A gift streak is merged into one row and updated in place. |
 | **Layouts** | Horizontal (chat │ gifts) or vertical (chat over gifts). Panels can be hidden, swapped and resized. |
 | **Themes** | Light, dark, or follow the system. Font size and window opacity are adjustable. |
 | **Persistent settings** | Everything is stored in `~/.config/live-chat/config.toml` and restored on startup. |
+| **Light on memory** | Virtualised feeds (only visible rows are laid out), a 128-texture LRU avatar cache, one shared HTTP client and a two-thread download pool. |
 | **Demo mode** | `live-chat --demo` replays a scripted stream so you can explore the UI offline. |
 
 ### Notes on wording
@@ -195,6 +196,22 @@ live-chat/
 `core` knows nothing about egui or TikTok. The `ChatSource` trait is the seam:
 the UI receives a stream of `SourceEvent`s over a Tokio channel and folds them
 into a `SessionState`. Adding another platform means writing one more adapter.
+
+### Keeping it light
+
+The UI is built to stay small and smooth on a modest laptop:
+
+* **Virtualised feeds** — `ScrollArea::show_rows` lays out only the rows that
+  are actually on screen, so a full 500-message buffer costs the same per frame
+  as an empty one.
+* **Bounded avatar cache** — at most 128 textures of 48×48 px (≈1.2 MiB) are
+  kept, evicted least-recently-used first. Failed downloads are remembered in a
+  bounded set so a broken URL is never retried in a loop.
+* **One HTTP client, two threads** — avatars are fetched by a shared
+  `reqwest::blocking::Client` on a two-thread pool with 256 KiB stacks, instead
+  of a fresh client and an 8 MiB-stack thread per image.
+* **No wasted GPU buffers** — the window requests no depth buffer, no stencil
+  buffer and no multisampling, and the Tokio runtime uses 512 KiB stacks.
 
 See [`docs/architecture.md`](docs/architecture.md) and
 [`docs/protocol.md`](docs/protocol.md) for details.

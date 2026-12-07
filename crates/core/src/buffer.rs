@@ -68,6 +68,14 @@ impl ChatBuffer {
         self.messages.iter()
     }
 
+    /// Message at `index`, counting from the oldest.
+    ///
+    /// Constant time, so a virtualised list can fetch only the rows it draws.
+    #[must_use]
+    pub fn get(&self, index: usize) -> Option<&ChatMessage> {
+        self.messages.get(index)
+    }
+
     /// The newest message, if any.
     #[must_use]
     pub fn last(&self) -> Option<&ChatMessage> {

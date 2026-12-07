@@ -56,7 +56,7 @@ so a hand-edited or corrupted file can never produce an unusable window.
 |---|---|
 | `app` | `LiveChatApp` — header, settings window, panel layout, autosave |
 | `theme` | theme preference, font scaling, panel alpha, per-user colours |
-| `widgets` | `chat_panel`, `gifts_panel`, `stat`, `status_pill`, `avatar` |
+| `widgets` | `chat_panel`, `gifts_panel`, `stat_card`, `panel_header`, `text_field`, `status_pill` |
 | `avatar` | `AvatarCache` — memory textures + disk cache + placeholders |
 | `connection` | `ConnectionController` — owns the Tokio runtime and the task |
 | `demo` | `DemoSource` — scripted stream for `--demo` |
@@ -97,10 +97,39 @@ so a network blip does not wipe the viewer count, likes or diamonds.
 * Chat is a bounded ring buffer (500 messages) — memory is constant.
 * Gift lines are bounded too (200) and merged by streak id, so a 10 000-combo
   streak is still one row.
-* Avatars are 64×64 textures, capped at 400 in memory, downloaded on background
-  threads and cached on disk by SHA-256 of the URL.
+* Both feeds are virtualised with `ScrollArea::show_rows`: only the rows inside
+  the viewport are laid out, so a full buffer costs the same per frame as an
+  empty one. Rows are fixed-height and truncate with a hover tooltip.
+* Avatars are 48×48 textures, capped at 128 in memory (≈1.2 MiB) and evicted
+  least-recently-used first. Downloads run on a shared two-thread pool with
+  256 KiB stacks behind one `reqwest::blocking::Client`, and the disk cache is
+  keyed by SHA-256 of the URL. Failed URLs are remembered in a bounded set so a
+  broken image is never retried in a loop.
 * `ScrollArea::stick_to_bottom` handles the "pause while the user scrolls up"
   behaviour without any custom state.
+* The window asks for no depth buffer, no stencil buffer and no multisampling,
+  and the Tokio runtime uses 512 KiB thread stacks.
+
+## Layout rules
+
+egui has two traps that cost real debugging time, so they are written down here:
+
+* **Never put an `egui::Frame` inside an `egui::Grid` cell.** `Grid::advance`
+  records the cell's `widget_rect.height()` as the row height and centres the
+  next row's cells inside it, so the row grows a little every frame and the
+  cells staircase downwards.
+* **Never use `Ui::scope_builder` (or `allocate_ui_with_layout`) for a
+  fixed-size cell.** Both end with `advance_cursor_after_rect(child.min_rect())`,
+  and the child's `min_rect` only grows to the *content* extent — so the parent
+  cursor advances by the content width, not the requested width, and the column
+  silently shrinks. Use `ui.new_child(UiBuilder::new().max_rect(rect).layout(..))`
+  instead: its `Drop` only unions `min_rect` into the parent and never moves the
+  cursor.
+
+`widgets::stat_card` and the feed rows therefore allocate an exact rectangle and
+paint into it with `new_child`, which keeps every column on a rigid grid. The
+`stat_cards_form_a_rigid_grid` test renders three frames and asserts the cards
+do not move.
 
 ## Error handling
 

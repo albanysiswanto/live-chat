@@ -40,6 +40,9 @@ impl ConnectionController {
     pub fn new(factory: SourceFactory) -> std::io::Result<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
+            // The adapter is I/O bound and shallow; the default 2 MiB stacks
+            // would reserve far more address space than it ever touches.
+            .thread_stack_size(512 * 1024)
             .enable_all()
             .thread_name("live-chat-net")
             .build()?;

@@ -50,6 +50,22 @@ pub fn user_color(name: &str) -> Color32 {
     egui::ecolor::Hsva::new(hue, 0.55, 0.95, 1.0).into()
 }
 
+/// Background of a raised card, derived from the panel fill.
+///
+/// The alpha of `panel_fill` is preserved so cards stay consistent with the
+/// configured window opacity.
+#[must_use]
+pub fn card_fill(visuals: &egui::Visuals) -> Color32 {
+    let base = visuals.panel_fill;
+    let (tint, amount) = if visuals.dark_mode {
+        (Color32::from_gray(255), 0.07)
+    } else {
+        (Color32::from_gray(0), 0.05)
+    };
+    let mixed = base.lerp_to_gamma(tint, amount);
+    Color32::from_rgba_premultiplied(mixed.r(), mixed.g(), mixed.b(), base.a())
+}
+
 /// Font used for the small avatar placeholder initial.
 #[must_use]
 pub fn avatar_font(size: f32) -> FontId {
