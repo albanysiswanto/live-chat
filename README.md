@@ -1,0 +1,250 @@
+# Live Chat Reader (TikTok) for Linux
+
+A small, native Linux desktop app that shows a TikTok LIVE stream in realtime:
+viewer stats, the live chat and the gift feed. You only type a **username** —
+there is no login, no cookie jar and no account of any kind.
+
+![Screenshot of the live chat reader](docs/screenshot.png)
+
+> **Disclaimer** — TikTok has no public, official API for reading live events.
+> This app speaks the same private webcast protocol the web player uses. It is
+> unofficial, it can break whenever TikTok changes the protocol, and using it
+> may conflict with TikTok's Terms of Service. Use it for personal,
+> low-volume viewing at your own risk. The app never sends chat, never logs in
+> and never writes chat history to disk.
+
+---
+
+## Features
+
+| | |
+|---|---|
+| **Connect by username** | `@name` or `name`, no login. Status shows *connecting*, *live*, *offline*, *reconnecting* and *error*. |
+| **Auto-reconnect** | Exponential backoff with jitter (1 s → 60 s) so a flaky network or a rate limit never hammers TikTok. |
+| **Stats header** | Current viewers, peak viewers, total likes and earned diamonds. Reset on every new connection. |
+| **Live chat** | Avatar, username and message. Auto-scrolls, pauses while you scroll up, keeps the last 500 messages. |
+| **Gifts** | Avatar, username, gift name, repeat (combo) count and diamond cost. A gift streak is merged into one row and updated in place. |
+| **Layouts** | Horizontal (chat │ gifts) or vertical (chat over gifts). Panels can be hidden, swapped and resized. |
+| **Themes** | Light, dark, or follow the system. Font size and window opacity are adjustable. |
+| **Persistent settings** | Everything is stored in `~/.config/live-chat/config.toml` and restored on startup. |
+| **Demo mode** | `live-chat --demo` replays a scripted stream so you can explore the UI offline. |
+
+### Notes on wording
+
+* **repeat** is the number of times a gift was sent in one combo/streak. The
+  diamond cost of a streak is `diamond_count × repeat`, and it is only added to
+  the total once the streak finishes — so the counter never double-counts.
+* **Viewers** is the number of people watching *right now*. The peak is kept
+  separately so a dip does not hide how popular the stream got.
+
+---
+
+## Installation on Linux Mint
+
+Tested on **Linux Mint 22.3 "Zena"** (Ubuntu 24.04 base), X11 and Wayland,
+x86_64.
+
+### Option 1 — `.deb` package (recommended)
+
+```bash
+# Download the .deb for your architecture from the Releases page, then:
+sudo apt install ./live-chat_0.1.0_amd64.deb
+live-chat
+```
+
+`apt` pulls in the runtime libraries automatically. To remove it:
+
+```bash
+sudo apt remove live-chat
+```
+
+### Option 2 — tarball
+
+```bash
+tar -xzf live-chat-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+sudo install -Dm755 live-chat /usr/local/bin/live-chat
+live-chat
+```
+
+The tarball contains the binary, `README.md` and `LICENSE-MIT` /
+`LICENSE-APACHE`.
+
+### Option 3 — build from source
+
+System dependencies (Linux Mint / Ubuntu / Debian):
+
+```bash
+sudo apt update
+sudo apt install -y build-essential pkg-config libssl-dev \
+    libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev \
+    libgl1-mesa-dev
+```
+
+Then:
+
+```bash
+git clone https://github.com/albanysiswanto/live-chat.git
+cd live-chat
+cargo build --release
+sudo install -Dm755 target/release/live-chat /usr/local/bin/live-chat
+```
+
+Rust 1.82 or newer is required (`rustup` is the easiest way to get it).
+
+#### Wayland notes
+
+The binary is built with both the `wayland` and `x11` backends. On a Wayland
+session it runs natively; if you hit driver problems, force XWayland:
+
+```bash
+WINIT_UNIX_BACKEND=x11 live-chat
+```
+
+#### Window transparency
+
+The opacity slider needs a compositor. Cinnamon, MATE (with compositing on),
+KDE and GNOME all provide one. Without a compositor the window simply stays
+opaque.
+
+---
+
+## Usage
+
+1. Start the app: `live-chat`.
+2. Type the streamer's username (with or without `@`) and press **Connect** (or
+   <kbd>Enter</kbd>).
+3. Watch the header for stats and the two panels for chat and gifts.
+4. Open **⚙** to change the layout, theme, font size, opacity, panel visibility
+   and the split ratio. Changes are saved automatically.
+
+If the streamer is not live the status shows **Offline** and the app keeps
+polling with backoff, so it starts showing data by itself once the stream
+begins.
+
+### Configuration
+
+`~/.config/live-chat/config.toml` (respects `$XDG_CONFIG_HOME`):
+
+```toml
+[ui]
+font_scale = 1.0
+
+[ui.layout]
+mode = "horizontal"        # or "vertical"
+order = ["chat", "gifts"]  # panel order, first one is on the left/top
+split_ratio = 0.62         # 0.15 .. 0.85
+show_chat = true
+show_gifts = true
+
+[ui.theme]
+mode = "dark"              # "system", "light" or "dark"
+
+[window]
+width = 1100.0
+height = 720.0
+opacity = 1.0              # 0.3 .. 1.0
+remember_size = true
+
+[chat]
+last_username = "someone"
+auto_connect = false
+buffer_capacity = 500
+```
+
+Avatar images are cached in `~/.cache/live-chat/avatars/`. Delete that folder
+to reclaim the space; it is rebuilt on demand.
+
+### Logging
+
+```bash
+LIVE_CHAT_LOG=debug live-chat
+```
+
+---
+
+## Troubleshooting
+
+| Symptom | What to do |
+|---|---|
+| **"user not found"** | Check the spelling. The username is the `@handle`, not the display name. |
+| **Stuck on "Offline"** | The account is not broadcasting right now. The app retries automatically. |
+| **"Reconnecting (try N)"** | Network hiccup or a temporary block. Backoff grows to 60 s; leave it running. |
+| **No avatars** | The image CDN may be blocked. Chat and gifts still work; a coloured placeholder is shown. |
+| **`error while loading shared libraries: libxkbcommon.so.0`** | `sudo apt install libxkbcommon0 libwayland-client0 libx11-6`. |
+| **`failed to find a renderer` / blank window** | Install Mesa GL: `sudo apt install libgl1-mesa-dri`. |
+| **Window is not transparent** | Your desktop needs a compositor; see the Wayland notes above. |
+| **Everything is huge / tiny** | Adjust the font size in **⚙**, or set `WINIT_X11_SCALE_FACTOR=1`. |
+| **Protocol broke after a TikTok update** | The adapter is isolated in `crates/tiktok`; open an issue with the `LIVE_CHAT_LOG=debug` output. |
+
+---
+
+## Architecture
+
+```
+live-chat/
+├── crates/
+│   ├── core/     # domain models, aggregation, ChatSource trait — no UI, no TikTok
+│   ├── tiktok/   # ChatSource implementation for TikTok (HTTP + WebSocket + protobuf)
+│   ├── config/   # TOML load/save with sanitising
+│   └── ui/       # egui: layout, theme, widgets, avatar cache
+├── src/main.rs   # wiring: config + adapter + UI
+├── tests/        # integration tests with a scripted ChatSource
+└── docs/
+```
+
+`core` knows nothing about egui or TikTok. The `ChatSource` trait is the seam:
+the UI receives a stream of `SourceEvent`s over a Tokio channel and folds them
+into a `SessionState`. Adding another platform means writing one more adapter.
+
+See [`docs/architecture.md`](docs/architecture.md) and
+[`docs/protocol.md`](docs/protocol.md) for details.
+
+---
+
+## Development
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build --release
+```
+
+Tests that need the real TikTok endpoints are `#[ignore]`d and never run in CI:
+
+```bash
+LIVE_CHAT_TEST_USER=some_live_streamer \
+  cargo test -p live-chat-tiktok -- --ignored --nocapture
+```
+
+Coverage for the domain layer:
+
+```bash
+cargo install cargo-llvm-cov
+cargo llvm-cov -p live-chat-core --summary-only
+```
+
+### Contributing
+
+1. Branch off `main` (`feat/…`, `fix/…`, `docs/…`).
+2. Use [Conventional Commits](https://www.conventionalcommits.org/):
+   `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `ci:`, `chore:`.
+3. Make sure `fmt`, `clippy -D warnings` and `test` pass.
+4. Open a pull request. CI must be green.
+
+Versioning follows [SemVer](https://semver.org/); the project stays in the
+`0.x` range until the protocol handling is stable. `CHANGELOG.md` follows
+[Keep a Changelog](https://keepachangelog.com/).
+
+---
+
+## License
+
+Dual-licensed under either of
+
+* Apache License, Version 2.0 ([`LICENSE-APACHE`](LICENSE-APACHE))
+* MIT license ([`LICENSE-MIT`](LICENSE-MIT))
+
+at your option. Unless you explicitly state otherwise, any contribution
+intentionally submitted for inclusion in this project shall be dual-licensed as
+above, without any additional terms or conditions.

@@ -1,0 +1,135 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build (e.g. v0.1.0)"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  BIN_NAME: live-chat
+  TARGET: x86_64-unknown-linux-gnu
+
+jobs:
+  verify-version:
+    name: verify tag matches Cargo.toml
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - id: version
+        name: Compare tag with the workspace version
+        run: |
+          set -euo pipefail
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          tag_version="${tag#v}"
+          manifest_version="$(cargo metadata --no-deps --format-version 1 \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')"
+          echo "tag=$tag_version manifest=$manifest_version"
+          if [ "$tag_version" != "$manifest_version" ]; then
+            echo "::error::tag $tag does not match Cargo.toml version $manifest_version"
+            exit 1
+          fi
+          echo "version=$manifest_version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build release artefacts
+    needs: verify-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libssl-dev libxkbcommon-dev \
+            libwayland-dev libx11-dev libxcb1-dev libgl1-mesa-dev \
+            libfuse2 squashfs-tools
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Assemble tarball
+        run: |
+          set -euo pipefail
+          version="${{ needs.verify-version.outputs.version }}"
+          name="${BIN_NAME}-${version}-${TARGET}"
+          mkdir -p "dist/${name}"
+          cp "target/release/${BIN_NAME}" "dist/${name}/"
+          cp README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "dist/${name}/"
+          tar -C dist -czf "dist/${name}.tar.gz" "${name}"
+          rm -rf "dist/${name}"
+
+      - name: Build .deb
+        run: |
+          set -euo pipefail
+          cargo install cargo-deb --locked
+          cargo deb --no-build --no-strip
+          cp target/debian/*.deb dist/
+
+      - name: Build AppImage (optional)
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          version="${{ needs.verify-version.outputs.version }}"
+          appdir="AppDir"
+          rm -rf "$appdir"
+          mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" \
+                   "$appdir/usr/share/icons/hicolor/256x256/apps"
+          cp "target/release/${BIN_NAME}" "$appdir/usr/bin/"
+          cat > "$appdir/${BIN_NAME}.desktop" <<'DESKTOP'
+          [Desktop Entry]
+          Type=Application
+          Name=Live Chat Reader
+          Comment=Realtime TikTok LIVE reader
+          Exec=live-chat
+          Icon=live-chat
+          Categories=Network;Chat;
+          Terminal=false
+          DESKTOP
+          cp "$appdir/${BIN_NAME}.desktop" "$appdir/usr/share/applications/"
+          if [ -f docs/icon.png ]; then
+            cp docs/icon.png "$appdir/live-chat.png"
+            cp docs/icon.png "$appdir/usr/share/icons/hicolor/256x256/apps/live-chat.png"
+          fi
+          curl -sSLo linuxdeploy \
+            https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          chmod +x linuxdeploy
+          ./linuxdeploy --appdir "$appdir" --output appimage || true
+          mv ./*.AppImage "dist/${BIN_NAME}-${version}-${TARGET}.AppImage" 2>/dev/null || true
+
+      - name: Generate SHA256 checksums
+        run: |
+          cd dist
+          sha256sum ./*.tar.gz ./*.deb ./*.AppImage > SHA256SUMS.txt 2>/dev/null || \
+            sha256sum ./*.tar.gz ./*.deb > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: ${{ github.event.inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.AppImage
+            dist/SHA256SUMS.txt

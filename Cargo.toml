@@ -1,0 +1,114 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/tiktok", "crates/config", "crates/ui"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+license = "MIT OR Apache-2.0"
+authors = ["Albany Siswanto <albanysiswantoo@gmail.com>"]
+repository = "https://github.com/albanysiswanto/live-chat"
+homepage = "https://github.com/albanysiswanto/live-chat"
+keywords = ["tiktok", "live", "chat", "egui"]
+categories = ["gui"]
+
+[workspace.dependencies]
+live-chat-core = { path = "crates/core", version = "0.1.0" }
+live-chat-tiktok = { path = "crates/tiktok", version = "0.1.0" }
+live-chat-config = { path = "crates/config", version = "0.1.0" }
+live-chat-ui = { path = "crates/ui", version = "0.1.0" }
+
+async-trait = "0.1"
+base64 = "0.22"
+dirs = "7"
+eframe = { version = "0.33", default-features = false, features = [
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+] }
+egui = "0.33"
+flate2 = "1"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+http = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+prost = "0.14"
+rand = "0.9"
+reqwest = { version = "0.12", default-features = false, features = [
+    "json",
+    "native-tls",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
+toml = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+urlencoding = "2"
+
+[package]
+name = "live-chat"
+description = "Realtime TikTok LIVE reader for Linux: stats, chat and gifts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[[bin]]
+name = "live-chat"
+path = "src/main.rs"
+
+[dependencies]
+live-chat-core.workspace = true
+live-chat-tiktok.workspace = true
+live-chat-config.workspace = true
+live-chat-ui.workspace = true
+eframe.workspace = true
+egui.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+egui.workspace = true
+
+[package.metadata.deb]
+name = "live-chat"
+maintainer = "Albany Siswanto <albanysiswantoo@gmail.com>"
+copyright = "2026, Albany Siswanto"
+license-file = ["LICENSE-MIT", "0"]
+extended-description = """A native Linux desktop app that shows a TikTok LIVE stream in realtime:
+viewer stats, the live chat and the gift feed. Connect with a username only —
+no login, no cookies, no chat history written to disk."""
+section = "net"
+priority = "optional"
+depends = """$auto, libxkbcommon0, libwayland-client0, libx11-6, libxcb1,
+ libgl1, libegl1, libfontconfig1, libfreetype6"""
+assets = [
+    ["target/release/live-chat", "usr/bin/", "755"],
+    ["README.md", "usr/share/doc/live-chat/README.md", "644"],
+    ["CHANGELOG.md", "usr/share/doc/live-chat/CHANGELOG.md", "644"],
+    ["LICENSE-MIT", "usr/share/doc/live-chat/copyright-MIT", "644"],
+    ["LICENSE-APACHE", "usr/share/doc/live-chat/copyright-APACHE", "644"],
+    [
+        "docs/live-chat.desktop",
+        "usr/share/applications/live-chat.desktop",
+        "644",
+    ],
+]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

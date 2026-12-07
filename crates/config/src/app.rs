@@ -1,0 +1,414 @@
+//! The configuration data model.
+
+use serde::{Deserialize, Serialize};
+
+/// Directory (inside the XDG config dir) that holds the settings.
+pub const CONFIG_DIR_NAME: &str = "live-chat";
+/// Name of the settings file.
+pub const CONFIG_FILE_NAME: &str = "config.toml";
+
+/// Smallest accepted font scale.
+pub const MIN_FONT_SCALE: f32 = 0.7;
+/// Largest accepted font scale.
+pub const MAX_FONT_SCALE: f32 = 2.0;
+/// Smallest accepted window opacity.
+pub const MIN_OPACITY: f32 = 0.3;
+/// Largest accepted window opacity.
+pub const MAX_OPACITY: f32 = 1.0;
+/// Smallest accepted split ratio.
+pub const MIN_SPLIT_RATIO: f32 = 0.15;
+/// Largest accepted split ratio.
+pub const MAX_SPLIT_RATIO: f32 = 0.85;
+
+/// How the chat and gift panels are arranged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum LayoutMode {
+    /// Chat and gifts side by side.
+    #[default]
+    Horizontal,
+    /// Chat and gifts stacked.
+    Vertical,
+}
+
+impl LayoutMode {
+    /// Toggle between the two modes.
+    pub fn toggle(&mut self) {
+        *self = match self {
+            Self::Horizontal => Self::Vertical,
+            Self::Vertical => Self::Horizontal,
+        };
+    }
+
+    /// Human readable label.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Horizontal => "Horizontal",
+            Self::Vertical => "Vertical",
+        }
+    }
+}
+
+/// Which theme the application should use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    /// Follow the desktop environment.
+    #[default]
+    System,
+    /// Always light.
+    Light,
+    /// Always dark.
+    Dark,
+}
+
+impl ThemeMode {
+    /// Human readable label.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+        }
+    }
+}
+
+/// Identifier of a movable panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PanelId {
+    /// The live chat panel.
+    Chat,
+    /// The gift panel.
+    Gifts,
+}
+
+impl PanelId {
+    /// Human readable label.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Chat => "Chat",
+            Self::Gifts => "Gifts",
+        }
+    }
+
+    /// The other panel.
+    #[must_use]
+    pub fn other(self) -> Self {
+        match self {
+            Self::Chat => Self::Gifts,
+            Self::Gifts => Self::Chat,
+        }
+    }
+}
+
+/// Panel arrangement, visibility and split.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LayoutConfig {
+    /// Horizontal or vertical arrangement.
+    pub mode: LayoutMode,
+    /// Left-to-right (or top-to-bottom) panel order.
+    pub order: [PanelId; 2],
+    /// Fraction of the space given to the first panel in [`Self::order`].
+    pub split_ratio: f32,
+    /// Whether the chat panel is shown.
+    pub show_chat: bool,
+    /// Whether the gift panel is shown.
+    pub show_gifts: bool,
+}
+
+impl Default for LayoutConfig {
+    fn default() -> Self {
+        Self {
+            mode: LayoutMode::Horizontal,
+            order: [PanelId::Chat, PanelId::Gifts],
+            split_ratio: 0.6,
+            show_chat: true,
+            show_gifts: true,
+        }
+    }
+}
+
+impl LayoutConfig {
+    /// Panel rendered first.
+    #[must_use]
+    pub fn first(&self) -> PanelId {
+        self.order[0]
+    }
+
+    /// Panel rendered second.
+    #[must_use]
+    pub fn second(&self) -> PanelId {
+        self.order[1]
+    }
+
+    /// Swap the two panels.
+    pub fn swap(&mut self) {
+        self.order.swap(0, 1);
+    }
+
+    /// Whether `panel` is currently visible.
+    #[must_use]
+    pub fn is_visible(&self, panel: PanelId) -> bool {
+        match panel {
+            PanelId::Chat => self.show_chat,
+            PanelId::Gifts => self.show_gifts,
+        }
+    }
+
+    /// Show or hide `panel`.
+    pub fn set_visible(&mut self, panel: PanelId, visible: bool) {
+        match panel {
+            PanelId::Chat => self.show_chat = visible,
+            PanelId::Gifts => self.show_gifts = visible,
+        }
+    }
+
+    /// Number of visible panels.
+    #[must_use]
+    pub fn visible_count(&self) -> usize {
+        usize::from(self.show_chat) + usize::from(self.show_gifts)
+    }
+
+    /// Clamp the split ratio into the accepted range.
+    pub fn sanitize(&mut self) {
+        if !self.split_ratio.is_finite() {
+            self.split_ratio = LayoutConfig::default().split_ratio;
+        }
+        self.split_ratio = self.split_ratio.clamp(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
+        if self.order[0] == self.order[1] {
+            self.order = LayoutConfig::default().order;
+        }
+    }
+}
+
+/// Theme selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ThemeConfig {
+    /// Light, dark or follow the system.
+    pub mode: ThemeMode,
+}
+
+/// Look and feel of the interface.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiConfig {
+    /// Panel arrangement.
+    pub layout: LayoutConfig,
+    /// Theme selection.
+    pub theme: ThemeConfig,
+    /// Multiplier applied to every font size.
+    pub font_scale: f32,
+}
+
+impl Default for UiConfig {
+    fn default() -> Self {
+        Self {
+            layout: LayoutConfig::default(),
+            theme: ThemeConfig::default(),
+            font_scale: 1.0,
+        }
+    }
+}
+
+impl UiConfig {
+    /// Clamp every numeric field into its accepted range.
+    pub fn sanitize(&mut self) {
+        self.layout.sanitize();
+        if !self.font_scale.is_finite() {
+            self.font_scale = 1.0;
+        }
+        self.font_scale = self.font_scale.clamp(MIN_FONT_SCALE, MAX_FONT_SCALE);
+    }
+}
+
+/// Window geometry and transparency.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowConfig {
+    /// Initial width in logical pixels.
+    pub width: f32,
+    /// Initial height in logical pixels.
+    pub height: f32,
+    /// Background opacity, `1.0` being fully opaque.
+    pub opacity: f32,
+    /// Restore the last window size on startup.
+    pub remember_size: bool,
+}
+
+impl Default for WindowConfig {
+    fn default() -> Self {
+        Self {
+            width: 1100.0,
+            height: 720.0,
+            opacity: 1.0,
+            remember_size: true,
+        }
+    }
+}
+
+impl WindowConfig {
+    /// Clamp every numeric field into its accepted range.
+    pub fn sanitize(&mut self) {
+        if !self.width.is_finite() {
+            self.width = WindowConfig::default().width;
+        }
+        if !self.height.is_finite() {
+            self.height = WindowConfig::default().height;
+        }
+        self.width = self.width.clamp(480.0, 7680.0);
+        self.height = self.height.clamp(360.0, 4320.0);
+        if !self.opacity.is_finite() {
+            self.opacity = 1.0;
+        }
+        self.opacity = self.opacity.clamp(MIN_OPACITY, MAX_OPACITY);
+    }
+}
+
+/// Chat related preferences.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatConfig {
+    /// Last username that was connected, pre-filled on startup.
+    pub last_username: Option<String>,
+    /// Connect automatically when a username is remembered.
+    pub auto_connect: bool,
+    /// Number of chat lines kept in memory.
+    pub buffer_capacity: usize,
+}
+
+impl Default for ChatConfig {
+    fn default() -> Self {
+        Self {
+            last_username: None,
+            auto_connect: false,
+            buffer_capacity: 500,
+        }
+    }
+}
+
+impl ChatConfig {
+    /// Clamp every numeric field into its accepted range.
+    pub fn sanitize(&mut self) {
+        self.buffer_capacity = self.buffer_capacity.clamp(50, 5_000);
+        if let Some(name) = &self.last_username {
+            if name.trim().is_empty() {
+                self.last_username = None;
+            }
+        }
+    }
+}
+
+/// Root of the persisted configuration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct AppConfig {
+    /// Interface settings.
+    pub ui: UiConfig,
+    /// Window settings.
+    pub window: WindowConfig,
+    /// Chat settings.
+    pub chat: ChatConfig,
+}
+
+impl AppConfig {
+    /// Clamp every field into its accepted range.
+    ///
+    /// Called after deserialising so a hand-edited file cannot put the UI into
+    /// an unusable state.
+    pub fn sanitize(&mut self) {
+        self.ui.sanitize();
+        self.window.sanitize();
+        self.chat.sanitize();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_sane() {
+        let config = AppConfig::default();
+        assert_eq!(config.ui.layout.mode, LayoutMode::Horizontal);
+        assert_eq!(config.ui.theme.mode, ThemeMode::System);
+        assert_eq!(config.ui.font_scale, 1.0);
+        assert_eq!(config.window.opacity, 1.0);
+        assert_eq!(config.chat.buffer_capacity, 500);
+        assert_eq!(config.ui.layout.visible_count(), 2);
+    }
+
+    #[test]
+    fn layout_swap_and_visibility() {
+        let mut layout = LayoutConfig::default();
+        assert_eq!(layout.first(), PanelId::Chat);
+        layout.swap();
+        assert_eq!(layout.first(), PanelId::Gifts);
+        assert_eq!(layout.second(), PanelId::Chat);
+
+        layout.set_visible(PanelId::Gifts, false);
+        assert!(!layout.is_visible(PanelId::Gifts));
+        assert_eq!(layout.visible_count(), 1);
+    }
+
+    #[test]
+    fn layout_mode_toggles() {
+        let mut mode = LayoutMode::Horizontal;
+        mode.toggle();
+        assert_eq!(mode, LayoutMode::Vertical);
+        mode.toggle();
+        assert_eq!(mode, LayoutMode::Horizontal);
+    }
+
+    #[test]
+    fn sanitize_clamps_out_of_range_values() {
+        let mut config = AppConfig::default();
+        config.ui.font_scale = 99.0;
+        config.window.opacity = -3.0;
+        config.ui.layout.split_ratio = 0.0;
+        config.chat.buffer_capacity = 1;
+        config.sanitize();
+
+        assert_eq!(config.ui.font_scale, MAX_FONT_SCALE);
+        assert_eq!(config.window.opacity, MIN_OPACITY);
+        assert_eq!(config.ui.layout.split_ratio, MIN_SPLIT_RATIO);
+        assert_eq!(config.chat.buffer_capacity, 50);
+    }
+
+    #[test]
+    fn sanitize_repairs_duplicate_panel_order() {
+        let mut config = AppConfig::default();
+        config.ui.layout.order = [PanelId::Chat, PanelId::Chat];
+        config.sanitize();
+        assert_eq!(config.ui.layout.order, [PanelId::Chat, PanelId::Gifts]);
+    }
+
+    #[test]
+    fn sanitize_drops_blank_username() {
+        let mut config = AppConfig::default();
+        config.chat.last_username = Some("   ".to_owned());
+        config.sanitize();
+        assert_eq!(config.chat.last_username, None);
+    }
+
+    #[test]
+    fn partial_toml_uses_defaults_for_missing_keys() {
+        let config: AppConfig = toml::from_str("[ui]\nfont_scale = 1.5\n").unwrap();
+        assert_eq!(config.ui.font_scale, 1.5);
+        assert_eq!(config.ui.layout.mode, LayoutMode::Horizontal);
+        assert_eq!(config.window.width, WindowConfig::default().width);
+    }
+
+    #[test]
+    fn serialises_to_readable_toml() {
+        let text = toml::to_string_pretty(&AppConfig::default()).unwrap();
+        assert!(text.contains("[ui.layout]"));
+        assert!(text.contains("mode = \"horizontal\""));
+        assert!(text.contains("mode = \"system\""));
+    }
+}

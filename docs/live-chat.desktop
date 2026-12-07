@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Live Chat Reader
+GenericName=TikTok LIVE reader
+Comment=Realtime TikTok LIVE stats, chat and gifts
+Exec=live-chat
+Icon=live-chat
+Terminal=false
+Categories=Network;Chat;AudioVideo;
+Keywords=tiktok;live;chat;gift;
+StartupWMClass=live-chat

@@ -1,0 +1,24 @@
+[package]
+name = "live-chat-ui"
+description = "egui interface for the live-chat reader"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+live-chat-core.workspace = true
+async-trait.workspace = true
+live-chat-config.workspace = true
+dirs.workspace = true
+eframe.workspace = true
+egui.workspace = true
+image.workspace = true
+reqwest = { workspace = true, features = ["blocking"] }
+sha2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
