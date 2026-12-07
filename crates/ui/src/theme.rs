@@ -107,4 +107,23 @@ mod tests {
         apply(&ctx, &base, &ui, 1.0);
         assert_eq!(ctx.theme(), Theme::Light);
     }
+
+    #[test]
+    fn apply_bakes_opacity_into_the_panel_fill() {
+        let ctx = egui::Context::default();
+        let base = (*ctx.style()).clone();
+        let ui = UiConfig::default();
+
+        apply(&ctx, &base, &ui, 1.0);
+        let opaque = ctx.style_of(Theme::Dark).visuals.panel_fill;
+        assert_eq!(opaque.a(), 255);
+
+        apply(&ctx, &base, &ui, 0.5);
+        let half = ctx.style_of(Theme::Dark).visuals.panel_fill;
+        assert!((i32::from(half.a()) - 128).abs() <= 1);
+
+        // The colour channels must not drift between applications.
+        apply(&ctx, &base, &ui, 1.0);
+        assert_eq!(ctx.style_of(Theme::Dark).visuals.panel_fill, opaque);
+    }
 }

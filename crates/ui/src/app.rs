@@ -37,6 +37,7 @@ pub struct LiveChatApp {
     last_save: Instant,
     pending_auto_connect: bool,
     last_connection: ConnectionState,
+    config_path: Option<std::path::PathBuf>,
 }
 
 impl std::fmt::Debug for LiveChatApp {
@@ -93,7 +94,16 @@ impl LiveChatApp {
             last_save: Instant::now(),
             pending_auto_connect,
             last_connection: ConnectionState::Idle,
+            config_path: None,
         })
+    }
+
+    /// Override where the configuration is written.
+    ///
+    /// `None` (the default) means `~/.config/live-chat/config.toml`. Tests use
+    /// this to avoid touching the real file.
+    pub fn set_config_path(&mut self, path: Option<std::path::PathBuf>) {
+        self.config_path = path;
     }
 
     /// Current configuration, for tests and for the host application.
@@ -147,7 +157,15 @@ impl LiveChatApp {
         }
         self.config_dirty = false;
         self.last_save = Instant::now();
-        if let Err(err) = live_chat_config::save(&self.config) {
+        self.persist();
+    }
+
+    fn persist(&self) {
+        let result = match self.config_path.as_deref() {
+            Some(path) => live_chat_config::save_to(path, &self.config),
+            None => live_chat_config::save(&self.config),
+        };
+        if let Err(err) = result {
             tracing::warn!(error = %err, "could not save config");
         }
     }
@@ -431,10 +449,10 @@ impl eframe::App for LiveChatApp {
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
-        let fill = visuals.panel_fill;
-        let alpha = (self.config.window.opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
-        Color32::from_rgba_unmultiplied(fill.r(), fill.g(), fill.b(), alpha)
-            .to_normalized_gamma_f32()
+        // `theme::apply` already baked the configured opacity into
+        // `panel_fill`, so the clear colour is just that colour. Re-applying
+        // the alpha here would premultiply twice and darken the window.
+        visuals.panel_fill.to_normalized_gamma_f32()
     }
 }
 
@@ -442,9 +460,7 @@ impl Drop for LiveChatApp {
     fn drop(&mut self) {
         self.controller.disconnect();
         if self.config_dirty {
-            if let Err(err) = live_chat_config::save(&self.config) {
-                tracing::warn!(error = %err, "could not save config on exit");
-            }
+            self.persist();
         }
     }
 }
@@ -481,7 +497,13 @@ mod tests {
                 events: events.clone(),
             }) as Box<dyn ChatSource>
         });
-        LiveChatApp::build(AppConfig::default(), factory, egui::Style::default()).expect("app")
+        let mut app =
+            LiveChatApp::build(AppConfig::default(), factory, egui::Style::default()).expect("app");
+        // Never touch the real ~/.config/live-chat/config.toml from a test.
+        app.set_config_path(Some(
+            std::env::temp_dir().join(format!("live-chat-test-{}.toml", std::process::id())),
+        ));
+        app
     }
 
     fn run_frames(app: &mut LiveChatApp, ctx: &egui::Context, frames: usize) {
@@ -586,5 +608,22 @@ mod tests {
         app.config.ui.layout.mode = LayoutMode::Vertical;
         let ctx = egui::Context::default();
         run_frames(&mut app, &ctx, 2);
+    }
+
+    #[test]
+    fn clear_colour_follows_the_configured_opacity() {
+        let mut app = app(Vec::new());
+        let ctx = egui::Context::default();
+
+        app.config.window.opacity = 1.0;
+        run_frames(&mut app, &ctx, 1);
+        let opaque = eframe::App::clear_color(&app, &ctx.style().visuals);
+        assert!((opaque[3] - 1.0).abs() < 0.01);
+
+        app.config.window.opacity = 0.5;
+        app.style_dirty = true;
+        run_frames(&mut app, &ctx, 1);
+        let half = eframe::App::clear_color(&app, &ctx.style().visuals);
+        assert!((half[3] - 0.5).abs() < 0.02);
     }
 }
