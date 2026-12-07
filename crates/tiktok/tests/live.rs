@@ -64,13 +64,16 @@ async fn live_stream_delivers_events() {
     });
 
     let mut events = 0usize;
+    let mut offline = false;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     while tokio::time::Instant::now() < deadline {
         match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await {
             Ok(Some(event)) => {
                 println!("{event:?}");
-                if !matches!(event, SourceEvent::Connection(_)) {
-                    events += 1;
+                match &event {
+                    SourceEvent::Connection(ConnectionState::Offline) => offline = true,
+                    SourceEvent::Connection(_) => {}
+                    _ => events += 1,
                 }
                 if events >= 5 {
                     break;
@@ -82,5 +85,14 @@ async fn live_stream_delivers_events() {
 
     drop(rx);
     handle.abort();
-    assert!(events > 0, "no live events were received");
+    assert!(
+        events > 0,
+        "no live events were received from `{}`; the account was {}",
+        test_user(),
+        if offline {
+            "not live (pick a streamer who is currently streaming)"
+        } else {
+            "never reached the live state"
+        }
+    );
 }

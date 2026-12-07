@@ -210,7 +210,9 @@ cargo test --workspace
 cargo build --release
 ```
 
-Tests that need the real TikTok endpoints are `#[ignore]`d and never run in CI:
+Tests that need the real TikTok endpoints are `#[ignore]`d and never run in CI.
+`LIVE_CHAT_TEST_USER` must name a streamer who is **currently live**, otherwise
+the event test reports that the account was offline:
 
 ```bash
 LIVE_CHAT_TEST_USER=some_live_streamer \
