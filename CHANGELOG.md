@@ -5,6 +5,34 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-08
+
+### Fixed
+
+- **The `.deb` could not be installed on Linux Mint** — the v0.2.0-3 package
+  was built on a runner whose glibc had moved to 2.43, so it declared
+  `Depends: libc6 (>= 2.43)` while Linux Mint 22.3 ships glibc 2.39. `apt`
+  refused with *"live-chat : Depends: libc6 (>= 2.43) but 2.39-0ubuntu8.12 is
+  to be installed"*. Release artefacts are now built inside a pinned
+  `ubuntu:22.04` container, which targets glibc 2.35 — the oldest distribution
+  this project supports.
+- **Release builds no longer drift with the runner image** — the workflows pin
+  `ubuntu-24.04` instead of `ubuntu-latest`, and a new
+  `scripts/check-glibc-floor.sh` step fails the build if either the binary or
+  the `.deb` needs a glibc newer than the floor. `ci.yml` runs the same check
+  on every push, so the packaging bug cannot reach a tag again.
+- **Dependabot proposed unmergeable `egui` bumps** — every `egui`/`eframe` 0.x
+  minor release is a breaking change (0.33 renamed `eframe::App::update` to
+  `ui`), so the automated 0.33 → 0.38 pull requests could only open with red
+  CI. Those crates are now excluded from automatic minor bumps and are upgraded
+  deliberately instead.
+
+### Packaging
+
+- Version bumped to `0.2.1` with Debian revision `1`: the release artefacts
+  change, so the crate version moves as well.
+- `0.2.1-1` supersedes `0.2.0-3`; installing it over an existing copy is enough.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added
@@ -163,6 +191,7 @@ First public release. Everything below is new.
 - Reading only: the app cannot send chat.
 - The TikTok webcast protocol is unofficial and may break without notice.
 
-[Unreleased]: https://github.com/albanysiswanto/live-chat/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/albanysiswanto/live-chat/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/albanysiswanto/live-chat/releases/tag/v0.2.1
 [0.2.0]: https://github.com/albanysiswanto/live-chat/releases/tag/v0.2.0
 [0.1.0]: https://github.com/albanysiswanto/live-chat/releases/tag/v0.1.0

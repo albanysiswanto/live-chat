@@ -17,9 +17,9 @@ concurrency:
 jobs:
   fmt:
     name: rustfmt
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -27,9 +27,9 @@ jobs:
 
   clippy:
     name: clippy
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -44,9 +44,9 @@ jobs:
 
   test:
     name: test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Install system dependencies
@@ -61,9 +61,9 @@ jobs:
 
   build:
     name: build (release)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Install system dependencies
@@ -76,11 +76,45 @@ jobs:
 
   audit:
     name: cargo audit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
       - run: cargo audit
+
+  # Regression test for the v0.2.0-3 packaging incident: the .deb was built on
+  # an image whose glibc was newer than Linux Mint's, so apt refused to install
+  # it ("Depends: libc6 (>= 2.43)"). This job reproduces the release build in
+  # the same pinned container and fails if the artefact needs a newer glibc.
+  packaging:
+    name: packaging (glibc floor)
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:22.04
+    env:
+      GLIBC_FLOOR: "2.35"
+    steps:
+      - name: Install git so checkout can run inside the container
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install system dependencies
+        run: |
+          apt-get install -y --no-install-recommends \
+            build-essential pkg-config libssl-dev libxkbcommon-dev \
+            libwayland-dev libx11-dev libxcb1-dev libgl1-mesa-dev
+      - name: Build release binary and .deb
+        run: |
+          cargo build --release --locked
+          cargo install cargo-deb --locked
+          cargo deb --no-build --no-strip
+      - name: Verify the glibc floor
+        run: |
+          bash scripts/check-glibc-floor.sh "$GLIBC_FLOOR" \
+            target/release/live-chat target/debian/*.deb

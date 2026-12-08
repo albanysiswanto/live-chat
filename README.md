@@ -57,7 +57,7 @@ x86_64.
 
 ```bash
 # Download the .deb for your architecture from the Releases page, then:
-sudo apt install ./live-chat_0.2.0-3_amd64.deb
+sudo apt install ./live-chat_0.2.1-1_amd64.deb
 live-chat
 ```
 
@@ -70,7 +70,7 @@ sudo apt remove live-chat
 ### Option 2 — tarball
 
 ```bash
-tar -xzf live-chat-0.2.0-x86_64-unknown-linux-gnu.tar.gz
+tar -xzf live-chat-0.2.1-x86_64-unknown-linux-gnu.tar.gz
 sudo install -Dm755 live-chat /usr/local/bin/live-chat
 live-chat
 ```
@@ -123,38 +123,46 @@ Your settings are never part of the package: they live in
 `~/.config/live-chat/config.toml`, so an update keeps the layout, theme,
 opacity and last username exactly as you left them.
 
-### `.deb` install (e.g. `0.2.0-2` → `0.2.0-3`)
+### `.deb` install (e.g. `0.2.0-3` → `0.2.1-1`)
 
 ```bash
 # What is installed right now?
 dpkg-query -W -f='${Version}\n' live-chat
 
 # Close the app, download the newer .deb, then let apt replace the old one:
-sudo apt install ./live-chat_0.2.0-3_amd64.deb
+sudo apt install ./live-chat_0.2.1-1_amd64.deb
 ```
 
-`apt install ./file.deb` treats a higher Debian revision as an upgrade, so
-`0.2.0-3` cleanly replaces `0.2.0-2` — no `remove` first, and no
-`--reinstall`. Quit the app before updating: Linux will swap the file on disk
+`apt install ./file.deb` treats a higher version as an upgrade, so `0.2.1-1`
+cleanly replaces `0.2.0-3` (or `0.2.0-2`, or `0.1.0-1`) — no `remove` first,
+and no `--reinstall`. Quit the app before updating: Linux will swap the file on disk
 under a running process, but that process keeps executing the old code until
 it is restarted.
 
 If you would rather use `dpkg` directly:
 
 ```bash
-sudo dpkg -i ./live-chat_0.2.0-3_amd64.deb
+sudo dpkg -i ./live-chat_0.2.1-1_amd64.deb
 sudo apt --fix-broken install   # only if dpkg reported missing dependencies
 ```
 
 Confirm both numbers:
 
 ```bash
-live-chat --version                          # live-chat 0.2.0
-dpkg-query -W -f='${Version}\n' live-chat   # 0.2.0-3
+live-chat --version                          # live-chat 0.2.1
+dpkg-query -W -f='${Version}\n' live-chat   # 0.2.1-1
 ```
 
-`--version` reports the upstream version; the `-3` suffix is the packaging
+`--version` reports the upstream version; the `-1` suffix is the packaging
 revision and only shows up in the package manager.
+
+> **`0.2.0-3` was withdrawn.** That build leaked the glibc of the CI runner it
+> was compiled on and declares `Depends: libc6 (>= 2.43)`, which no current
+> Mint or Ubuntu release satisfies. `apt` answers it with
+> *"live-chat : Depends: libc6 (>= 2.43) but 2.39-0ubuntu8.12 is to be
+> installed"* and refuses to proceed. Nothing is broken on your machine — just
+> skip that version: `0.2.1-1` is built against glibc 2.35 and installs
+> normally over `0.2.0-2` or `0.2.0-3`.
 
 To go back to an earlier package, install its `.deb` the same way — `apt`
 asks for confirmation before downgrading, `dpkg -i` does it silently.
@@ -244,6 +252,7 @@ LIVE_CHAT_LOG=debug live-chat
 | **"Reconnecting (try N)"** | Network hiccup or a temporary block. Backoff grows to 60 s; leave it running. |
 | **No avatars** | The image CDN may be blocked. Chat and gifts still work; a coloured placeholder is shown. |
 | **`error while loading shared libraries: libxkbcommon.so.0`** | `sudo apt install libxkbcommon0 libwayland-client0 libx11-6`. |
+| **`Depends: libc6 (>= 2.43) but 2.39-... is to be installed`** | You have the withdrawn `0.2.0-3` package. Delete it and install `0.2.1-1` instead; see [Updating an installed copy](#updating-an-installed-copy). |
 | **`failed to find a renderer` / blank window** | Install Mesa GL: `sudo apt install libgl1-mesa-dri`. |
 | **Window is not transparent** | Your desktop needs a compositor; see the Wayland notes above. |
 | **Everything is huge / tiny** | Adjust the font size in **⚙**, or set `WINIT_X11_SCALE_FACTOR=1`. |

@@ -8,6 +8,23 @@ updates:
     open-pull-requests-limit: 10
     commit-message:
       prefix: "chore(deps)"
+    ignore:
+      # Every egui/eframe 0.x minor bump is a breaking release (0.33 -> 0.38
+      # changed `eframe::App::update` into `ui`). Auto-opening those PRs only
+      # produced red CI runs, so they are upgraded deliberately in their own
+      # branch. Patch releases of the pinned minor still flow in.
+      - dependency-name: "eframe"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "egui"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "egui-winit"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "egui_glow"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "ecolor"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "epaint"
+        update-types: ["version-update:semver-minor"]
     groups:
       cargo-minor-patch:
         patterns: ["*"]

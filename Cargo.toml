@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/core", "crates/tiktok", "crates/config", "crates/ui"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.82"
 license = "MIT OR Apache-2.0"
@@ -14,10 +14,10 @@ keywords = ["tiktok", "live", "chat", "egui"]
 categories = ["gui"]
 
 [workspace.dependencies]
-live-chat-core = { path = "crates/core", version = "0.2.0" }
-live-chat-tiktok = { path = "crates/tiktok", version = "0.2.0" }
-live-chat-config = { path = "crates/config", version = "0.2.0" }
-live-chat-ui = { path = "crates/ui", version = "0.2.0" }
+live-chat-core = { path = "crates/core", version = "0.2.1" }
+live-chat-tiktok = { path = "crates/tiktok", version = "0.2.1" }
+live-chat-config = { path = "crates/config", version = "0.2.1" }
+live-chat-ui = { path = "crates/ui", version = "0.2.1" }
 
 async-trait = "0.1"
 base64 = "0.22"
@@ -84,9 +84,9 @@ egui.workspace = true
 
 [package.metadata.deb]
 name = "live-chat"
-# Debian revision: bump this (not the crate version) for packaging-only fixes,
-# so 0.2.0-3 replaces 0.2.0-2 on machines that already installed the package.
-revision = "3"
+# Debian revision: bump this (not the crate version) for packaging-only fixes.
+# It restarts at 1 for each new upstream version, so 0.2.1-1 supersedes 0.2.0-3.
+revision = "1"
 maintainer = "Albany Siswanto <albanysiswantoo@gmail.com>"
 copyright = "2026, Albany Siswanto"
 license-file = ["LICENSE-MIT", "0"]

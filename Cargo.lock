@@ -1464,7 +1464,7 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 
 [[package]]
 name = "live-chat"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "eframe",
@@ -1480,7 +1480,7 @@ dependencies = [
 
 [[package]]
 name = "live-chat-config"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dirs",
  "serde",
@@ -1491,7 +1491,7 @@ dependencies = [
 
 [[package]]
 name = "live-chat-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "thiserror 2.0.21",
@@ -1501,7 +1501,7 @@ dependencies = [
 
 [[package]]
 name = "live-chat-tiktok"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1522,7 +1522,7 @@ dependencies = [
 
 [[package]]
 name = "live-chat-ui"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "dirs",

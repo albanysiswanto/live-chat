@@ -17,15 +17,20 @@ env:
   CARGO_TERM_COLOR: always
   BIN_NAME: live-chat
   TARGET: x86_64-unknown-linux-gnu
+  # glibc shipped by the oldest distribution we support (Ubuntu 22.04 /
+  # Linux Mint 21). Artefacts must never require a newer symbol version.
+  GLIBC_FLOOR: "2.35"
 
 jobs:
   verify-version:
     name: verify tag matches Cargo.toml
-    runs-on: ubuntu-latest
+    # Pinned instead of `ubuntu-latest`: a silent image upgrade must not change
+    # what we ship.
+    runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
       - id: version
@@ -46,9 +51,20 @@ jobs:
   build:
     name: build release artefacts
     needs: verify-version
-    runs-on: ubuntu-latest
+    # The artefact's glibc floor is set by the *build* environment, not by the
+    # runner OS. `ubuntu-latest` moved to glibc 2.43, which produced v0.2.0-3
+    # with `Depends: libc6 (>= 2.43)` — uninstallable on Linux Mint 22.3
+    # (glibc 2.39). Building inside this fixed image keeps that from recurring.
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:22.04
     steps:
-      - uses: actions/checkout@v4
+      - name: Install git so checkout can run inside the container
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl
+
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
 
@@ -57,8 +73,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          apt-get install -y --no-install-recommends \
             build-essential pkg-config libssl-dev libxkbcommon-dev \
             libwayland-dev libx11-dev libxcb1-dev libgl1-mesa-dev \
             libfuse2 squashfs-tools
@@ -86,6 +101,10 @@ jobs:
 
       - name: Build AppImage (optional)
         continue-on-error: true
+        env:
+          # linuxdeploy is itself an AppImage and cannot mount FUSE in a
+          # container; extract-and-run is the supported fallback.
+          APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           set -euo pipefail
           version="${{ needs.verify-version.outputs.version }}"
@@ -115,12 +134,34 @@ jobs:
           ./linuxdeploy --appdir "$appdir" --output appimage || true
           mv ./*.AppImage "dist/${BIN_NAME}-${version}-${TARGET}.AppImage" 2>/dev/null || true
 
+      - name: Verify the glibc floor
+        run: |
+          set -euo pipefail
+          bash scripts/check-glibc-floor.sh "$GLIBC_FLOOR" \
+            "target/release/${BIN_NAME}" dist/*.deb
+
       - name: Generate SHA256 checksums
         run: |
           cd dist
+          rm -f SHA256SUMS.txt
           sha256sum ./*.tar.gz ./*.deb ./*.AppImage > SHA256SUMS.txt 2>/dev/null || \
             sha256sum ./*.tar.gz ./*.deb > SHA256SUMS.txt
           cat SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/*
+
+  publish:
+    name: publish to GitHub Releases
+    needs: [verify-version, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
 
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
