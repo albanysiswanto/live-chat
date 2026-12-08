@@ -23,8 +23,11 @@ there is no login, no cookie jar and no account of any kind.
 | **Auto-reconnect** | Exponential backoff with jitter (1 s → 60 s) so a flaky network or a rate limit never hammers TikTok. |
 | **Stats header** | A four-card grid: current viewers, peak viewers, total likes and earned diamonds. Reset on every new connection. |
 | **Live chat** | Avatar, username and message. Auto-scrolls, pauses while you scroll up, keeps the last 500 messages. |
+| **Activity notices** | Viewers joining, likes and shares appear inline in the chat feed (`👋 Rina joined`, `❤ Budi liked ×12`, `🔗 Sinta shared`). Each kind can be switched off. |
 | **Gifts** | Avatar, username, gift name, repeat (combo) count and diamond cost. A gift streak is merged into one row and updated in place. |
 | **Layouts** | Horizontal (chat │ gifts) or vertical (chat over gifts). Panels can be hidden, swapped and resized. |
+| **Chat-only / gifts-only** | One-click 💬 and 🎁 toggles in the toolbar. Hiding the chat panel also stops buffering messages, so gifts-only mode uses less memory. |
+| **Responsive** | No minimum window size. The toolbar wraps, the stat cards go 4 → 2 → 1 columns and then collapse into inline chips, and a window too small to split shows a single full-width panel. |
 | **Themes** | Light, dark, or follow the system. Font size and window opacity are adjustable. |
 | **Persistent settings** | Everything is stored in `~/.config/live-chat/config.toml` and restored on startup. |
 | **Light on memory** | Virtualised feeds (only visible rows are laid out), a 128-texture LRU avatar cache, one shared HTTP client and a two-thread download pool. |
@@ -115,8 +118,14 @@ opaque.
 2. Type the streamer's username (with or without `@`) and press **Connect** (or
    <kbd>Enter</kbd>).
 3. Watch the header for stats and the two panels for chat and gifts.
-4. Open **⚙** to change the layout, theme, font size, opacity, panel visibility
-   and the split ratio. Changes are saved automatically.
+4. Use the **💬** and **🎁** buttons in the toolbar to show only chat or only
+   gifts.
+5. Open **⚙** to change the layout, theme, font size, opacity, panel
+   visibility, the notice filters and the split ratio. Changes are saved
+   automatically.
+
+The window can be resized down to whatever the window manager allows; the
+layout adapts instead of clipping.
 
 If the streamer is not live the status shows **Offline** and the app keeps
 polling with backoff, so it starts showing data by itself once the stream
@@ -139,6 +148,11 @@ show_gifts = true
 
 [ui.theme]
 mode = "dark"              # "system", "light" or "dark"
+
+[ui.notices]
+join = true                # show "X joined" notices
+like = true                # show "X liked xN" notices
+share = true               # show "X shared" notices
 
 [window]
 width = 1100.0
@@ -212,6 +226,9 @@ The UI is built to stay small and smooth on a modest laptop:
   of a fresh client and an 8 MiB-stack thread per image.
 * **No wasted GPU buffers** — the window requests no depth buffer, no stencil
   buffer and no multisampling, and the Tokio runtime uses 512 KiB stacks.
+* **Notices are one line** — a join/like/share notice is a single `LayoutJob`
+  line, not a two-line chat row, and hiding the chat panel stops the feed from
+  buffering at all.
 
 See [`docs/architecture.md`](docs/architecture.md) and
 [`docs/protocol.md`](docs/protocol.md) for details.

@@ -96,6 +96,108 @@ impl GiftEvent {
     }
 }
 
+/// The kind of room activity a [`Notice`] describes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeKind {
+    /// A viewer entered the room.
+    Join,
+    /// A viewer sent likes.
+    Like {
+        /// Likes sent by this viewer in the current burst.
+        count: u64,
+    },
+    /// A viewer shared the stream.
+    Share,
+}
+
+impl NoticeKind {
+    /// Short verb shown in the activity feed.
+    #[must_use]
+    pub fn verb(&self) -> &'static str {
+        match self {
+            Self::Join => "joined",
+            Self::Like { .. } => "liked",
+            Self::Share => "shared",
+        }
+    }
+
+    /// Glyph shown before the verb in the activity feed.
+    #[must_use]
+    pub fn icon(&self) -> &'static str {
+        match self {
+            Self::Join => "→",
+            Self::Like { .. } => "❤",
+            Self::Share => "↗",
+        }
+    }
+
+    /// `true` when the notice is a like burst.
+    #[must_use]
+    pub fn is_like(&self) -> bool {
+        matches!(self, Self::Like { .. })
+    }
+}
+
+/// A lightweight room activity line (join, like or share).
+///
+/// Notices are deliberately small: they carry no message body and are dropped
+/// first when the feed is full.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    /// Monotonically increasing identifier assigned by the aggregator.
+    pub seq: u64,
+    /// Who triggered the notice.
+    pub user: User,
+    /// What happened.
+    pub kind: NoticeKind,
+}
+
+impl Notice {
+    /// Create a notice with an explicit sequence number.
+    #[must_use]
+    pub fn new(seq: u64, user: User, kind: NoticeKind) -> Self {
+        Self { seq, user, kind }
+    }
+}
+
+/// One row of the activity feed.
+///
+/// Chat lines and activity notices share a single buffer so they keep their
+/// real chronological order, which is what a viewer expects to read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FeedItem {
+    /// A chat line.
+    Message(ChatMessage),
+    /// A join, like or share notice.
+    Notice(Notice),
+}
+
+impl FeedItem {
+    /// Sequence number used for ordering.
+    #[must_use]
+    pub fn seq(&self) -> u64 {
+        match self {
+            Self::Message(message) => message.seq,
+            Self::Notice(notice) => notice.seq,
+        }
+    }
+
+    /// Author of the row.
+    #[must_use]
+    pub fn user(&self) -> &User {
+        match self {
+            Self::Message(message) => &message.user,
+            Self::Notice(notice) => &notice.user,
+        }
+    }
+
+    /// `true` when the row is a chat line.
+    #[must_use]
+    pub fn is_message(&self) -> bool {
+        matches!(self, Self::Message(_))
+    }
+}
+
 /// Connection state surfaced to the user.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum ConnectionState {
@@ -239,6 +341,32 @@ mod tests {
             streak_finished: true,
         };
         assert_eq!(gift.diamonds(), 5);
+    }
+
+    #[test]
+    fn notice_kinds_describe_themselves() {
+        assert_eq!(NoticeKind::Join.verb(), "joined");
+        assert_eq!(NoticeKind::Share.verb(), "shared");
+        assert_eq!(NoticeKind::Like { count: 3 }.verb(), "liked");
+        assert!(NoticeKind::Like { count: 3 }.is_like());
+        assert!(!NoticeKind::Join.is_like());
+        assert_eq!(NoticeKind::Join.icon(), "→");
+        assert_eq!(NoticeKind::Like { count: 1 }.icon(), "❤");
+        assert_eq!(NoticeKind::Share.icon(), "↗");
+    }
+
+    #[test]
+    fn feed_items_expose_their_sequence_and_author() {
+        let user = User::new("1", "Nick", "nick", None);
+        let message = FeedItem::Message(ChatMessage::new(7, user.clone(), "hi"));
+        let notice = FeedItem::Notice(Notice::new(8, user.clone(), NoticeKind::Join));
+
+        assert_eq!(message.seq(), 7);
+        assert_eq!(notice.seq(), 8);
+        assert_eq!(message.user(), &user);
+        assert_eq!(notice.user(), &user);
+        assert!(message.is_message());
+        assert!(!notice.is_message());
     }
 
     #[test]

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use live_chat_config::{AppConfig, LayoutMode, PanelId, ThemeMode};
-use live_chat_core::model::{ConnectionState, GiftEvent, User};
+use live_chat_core::model::{ConnectionState, FeedItem, GiftEvent, NoticeKind, User};
 use live_chat_core::source::{ChatSource, EventSender, SourceEvent};
 use live_chat_core::SessionState;
 use live_chat_ui::{ConnectionController, SourceFactory};
@@ -96,6 +96,16 @@ fn scripted_session_produces_expected_state() {
             user: user("u2", "Bob"),
             text: "hi there".to_owned(),
         },
+        SourceEvent::Join {
+            user: user("u3", "Cara"),
+        },
+        SourceEvent::Like {
+            user: user("u4", "Dan"),
+            count: 7,
+        },
+        SourceEvent::Share {
+            user: user("u5", "Eve"),
+        },
         gift("s1", "Rose", 1, 1, false),
         gift("s1", "Rose", 3, 1, false),
         gift("s1", "Rose", 5, 1, true),
@@ -117,9 +127,34 @@ fn scripted_session_produces_expected_state() {
     // Only the finished streak is counted: 1 diamond x 5 repeats.
     assert_eq!(stats.diamonds, 5);
 
-    assert_eq!(state.chat().len(), 2);
-    let messages: Vec<_> = state.chat().iter().map(|m| m.text.as_str()).collect();
-    assert_eq!(messages, ["hello", "hi there"]);
+    // Two chat lines plus three activity notices, in arrival order.
+    assert_eq!(state.feed().len(), 5);
+    let texts: Vec<_> = state
+        .feed()
+        .iter()
+        .map(|item| match item {
+            FeedItem::Message(message) => message.text.clone(),
+            FeedItem::Notice(notice) => notice.kind.verb().to_owned(),
+        })
+        .collect();
+    assert_eq!(texts, ["hello", "hi there", "joined", "liked", "shared"]);
+
+    let notices: Vec<_> = state
+        .feed()
+        .iter()
+        .filter_map(|item| match item {
+            FeedItem::Notice(notice) => Some(notice.kind),
+            FeedItem::Message(_) => None,
+        })
+        .collect();
+    assert_eq!(
+        notices,
+        [
+            NoticeKind::Join,
+            NoticeKind::Like { count: 7 },
+            NoticeKind::Share
+        ]
+    );
 
     // The three gift events collapse into a single line.
     assert_eq!(state.gifts().len(), 1);
@@ -152,7 +187,7 @@ fn a_new_connection_resets_the_session() {
     let ctx = egui::Context::default();
     controller.connect(&ctx, "someone");
     assert!(pump(&mut controller, &mut state, |s| s.stats().likes == 20));
-    assert_eq!(state.chat().len(), 1);
+    assert_eq!(state.feed().len(), 1);
     controller.disconnect();
     state.apply(SourceEvent::Connection(ConnectionState::Idle));
 
@@ -170,7 +205,7 @@ fn a_new_connection_resets_the_session() {
     assert_eq!(state.stats().viewers, 0);
     assert_eq!(state.stats().likes, 0);
     assert_eq!(state.stats().diamonds, 0);
-    assert!(state.chat().is_empty());
+    assert!(state.feed().is_empty());
     assert!(state.gifts().is_empty());
 }
 
@@ -215,11 +250,81 @@ fn chat_buffer_stays_bounded_under_a_flood() {
     controller.connect(&ctx, "someone");
 
     assert!(pump(&mut controller, &mut state, |s| s.stats().likes == 7));
-    assert_eq!(state.chat().len(), 500);
+    assert_eq!(state.feed().len(), 500);
     assert_eq!(
-        state.chat().last().map(|m| m.text.as_str()),
+        state.feed().last().map(|item| match item {
+            FeedItem::Message(message) => message.text.as_str(),
+            FeedItem::Notice(_) => "<notice>",
+        }),
         Some("message 1999")
     );
+}
+
+#[test]
+fn notice_filter_drops_disabled_kinds() {
+    let events = vec![
+        SourceEvent::Connection(ConnectionState::Connecting),
+        SourceEvent::Chat {
+            user: user("u1", "Alice"),
+            text: "hello".to_owned(),
+        },
+        SourceEvent::Join {
+            user: user("u2", "Bob"),
+        },
+        SourceEvent::Like {
+            user: user("u3", "Cara"),
+            count: 3,
+        },
+        SourceEvent::Share {
+            user: user("u4", "Dan"),
+        },
+        SourceEvent::Likes(1),
+    ];
+
+    let mut controller = ConnectionController::new(factory(events)).expect("runtime");
+    let mut state = SessionState::default();
+    state.set_notices(live_chat_core::NoticeFilter {
+        join: true,
+        like: false,
+        share: false,
+    });
+    let ctx = egui::Context::default();
+    controller.connect(&ctx, "someone");
+
+    assert!(pump(&mut controller, &mut state, |s| s.stats().likes == 1));
+
+    // The chat line plus the single allowed notice.
+    assert_eq!(state.feed().len(), 2);
+    assert!(matches!(
+        state.feed().last(),
+        Some(FeedItem::Notice(notice)) if notice.kind == NoticeKind::Join
+    ));
+}
+
+#[test]
+fn disabling_chat_capture_stops_buffering_the_feed() {
+    let events = vec![
+        SourceEvent::Connection(ConnectionState::Connecting),
+        SourceEvent::Chat {
+            user: user("u1", "Alice"),
+            text: "hello".to_owned(),
+        },
+        SourceEvent::Join {
+            user: user("u2", "Bob"),
+        },
+        SourceEvent::Likes(1),
+    ];
+
+    let mut controller = ConnectionController::new(factory(events)).expect("runtime");
+    let mut state = SessionState::default();
+    state.set_capture_chat(false);
+    let ctx = egui::Context::default();
+    controller.connect(&ctx, "someone");
+
+    assert!(pump(&mut controller, &mut state, |s| s.stats().likes == 1));
+
+    // Nothing is buffered, so reading gifts only costs no chat memory.
+    assert!(state.feed().is_empty());
 }
 
 #[test]
@@ -235,6 +340,7 @@ fn config_round_trips_through_disk() {
     config.ui.theme.mode = ThemeMode::Dark;
     config.ui.font_scale = 1.25;
     config.window.opacity = 0.8;
+    config.ui.notices.like = false;
     config.chat.last_username = Some("someone".to_owned());
 
     live_chat_config::save_to(&path, &config).expect("save");
@@ -246,6 +352,9 @@ fn config_round_trips_through_disk() {
     assert_eq!(loaded.ui.theme.mode, ThemeMode::Dark);
     assert!((loaded.ui.font_scale - 1.25).abs() < f32::EPSILON);
     assert!((loaded.window.opacity - 0.8).abs() < f32::EPSILON);
+    assert!(loaded.ui.notices.join);
+    assert!(!loaded.ui.notices.like);
+    assert!(loaded.ui.notices.share);
     assert_eq!(loaded.chat.last_username.as_deref(), Some("someone"));
 
     std::fs::remove_dir_all(&dir).ok();

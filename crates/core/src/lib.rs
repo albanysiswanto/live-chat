@@ -14,8 +14,8 @@
 #![warn(missing_docs, missing_debug_implementations)]
 
 pub mod backoff;
-pub mod buffer;
 pub mod error;
+pub mod feed;
 pub mod gift;
 pub mod model;
 pub mod source;
@@ -23,10 +23,12 @@ pub mod state;
 pub mod username;
 
 pub use backoff::Backoff;
-pub use buffer::ChatBuffer;
 pub use error::CoreError;
+pub use feed::FeedBuffer;
 pub use gift::{GiftBook, GiftLine};
-pub use model::{ChatMessage, ConnectionState, GiftEvent, Stats, User};
+pub use model::{
+    ChatMessage, ConnectionState, FeedItem, GiftEvent, Notice, NoticeKind, Stats, User,
+};
 pub use source::{ChatSource, SourceEvent};
-pub use state::SessionState;
+pub use state::{NoticeFilter, SessionState};
 pub use username::normalize_username;

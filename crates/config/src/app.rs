@@ -19,6 +19,17 @@ pub const MAX_OPACITY: f32 = 1.0;
 pub const MIN_SPLIT_RATIO: f32 = 0.15;
 /// Largest accepted split ratio.
 pub const MAX_SPLIT_RATIO: f32 = 0.85;
+/// Smallest accepted window width in logical pixels.
+///
+/// The layout is responsive down to this size, so the window manager is free to
+/// shrink the window as far as the user wants.
+pub const MIN_WINDOW_WIDTH: f32 = 200.0;
+/// Smallest accepted window height in logical pixels.
+pub const MIN_WINDOW_HEIGHT: f32 = 150.0;
+/// Largest accepted window width in logical pixels.
+pub const MAX_WINDOW_WIDTH: f32 = 7680.0;
+/// Largest accepted window height in logical pixels.
+pub const MAX_WINDOW_HEIGHT: f32 = 4320.0;
 
 /// How the chat and gift panels are arranged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -194,6 +205,36 @@ pub struct ThemeConfig {
     pub mode: ThemeMode,
 }
 
+/// Which room activity notices appear in the feed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NoticeConfig {
+    /// Show "viewer joined" notices.
+    pub join: bool,
+    /// Show "viewer liked" notices.
+    pub like: bool,
+    /// Show "viewer shared" notices.
+    pub share: bool,
+}
+
+impl Default for NoticeConfig {
+    fn default() -> Self {
+        Self {
+            join: true,
+            like: true,
+            share: true,
+        }
+    }
+}
+
+impl NoticeConfig {
+    /// `true` when at least one notice kind is enabled.
+    #[must_use]
+    pub fn any_enabled(&self) -> bool {
+        self.join || self.like || self.share
+    }
+}
+
 /// Look and feel of the interface.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -202,6 +243,8 @@ pub struct UiConfig {
     pub layout: LayoutConfig,
     /// Theme selection.
     pub theme: ThemeConfig,
+    /// Activity notices shown in the feed.
+    pub notices: NoticeConfig,
     /// Multiplier applied to every font size.
     pub font_scale: f32,
 }
@@ -211,6 +254,7 @@ impl Default for UiConfig {
         Self {
             layout: LayoutConfig::default(),
             theme: ThemeConfig::default(),
+            notices: NoticeConfig::default(),
             font_scale: 1.0,
         }
     }
@@ -261,8 +305,8 @@ impl WindowConfig {
         if !self.height.is_finite() {
             self.height = WindowConfig::default().height;
         }
-        self.width = self.width.clamp(480.0, 7680.0);
-        self.height = self.height.clamp(360.0, 4320.0);
+        self.width = self.width.clamp(MIN_WINDOW_WIDTH, MAX_WINDOW_WIDTH);
+        self.height = self.height.clamp(MIN_WINDOW_HEIGHT, MAX_WINDOW_HEIGHT);
         if !self.opacity.is_finite() {
             self.opacity = 1.0;
         }
@@ -410,5 +454,54 @@ mod tests {
         assert!(text.contains("[ui.layout]"));
         assert!(text.contains("mode = \"horizontal\""));
         assert!(text.contains("mode = \"system\""));
+    }
+
+    #[test]
+    fn notices_default_to_all_enabled() {
+        let config = AppConfig::default();
+        assert!(config.ui.notices.join);
+        assert!(config.ui.notices.like);
+        assert!(config.ui.notices.share);
+        assert!(config.ui.notices.any_enabled());
+    }
+
+    #[test]
+    fn notices_round_trip_through_toml() {
+        let mut config = AppConfig::default();
+        config.ui.notices.like = false;
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(text.contains("[ui.notices]"));
+
+        let parsed: AppConfig = toml::from_str(&text).unwrap();
+        assert!(!parsed.ui.notices.like);
+        assert!(parsed.ui.notices.join);
+    }
+
+    #[test]
+    fn missing_notice_keys_fall_back_to_enabled() {
+        let config: AppConfig = toml::from_str("[ui.notices]\njoin = false\n").unwrap();
+        assert!(!config.ui.notices.join);
+        assert!(config.ui.notices.like);
+        assert!(config.ui.notices.share);
+    }
+
+    #[test]
+    fn window_size_can_shrink_to_the_minimum() {
+        let mut config = AppConfig::default();
+        config.window.width = 10.0;
+        config.window.height = 10.0;
+        config.sanitize();
+        assert_eq!(config.window.width, MIN_WINDOW_WIDTH);
+        assert_eq!(config.window.height, MIN_WINDOW_HEIGHT);
+    }
+
+    #[test]
+    fn window_size_is_capped_at_the_maximum() {
+        let mut config = AppConfig::default();
+        config.window.width = 99_999.0;
+        config.window.height = 99_999.0;
+        config.sanitize();
+        assert_eq!(config.window.width, MAX_WINDOW_WIDTH);
+        assert_eq!(config.window.height, MAX_WINDOW_HEIGHT);
     }
 }

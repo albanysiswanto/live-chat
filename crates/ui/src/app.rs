@@ -9,18 +9,59 @@ use live_chat_config::{
 };
 use live_chat_core::model::ConnectionState;
 use live_chat_core::source::SourceEvent;
-use live_chat_core::{normalize_username, SessionState};
+use live_chat_core::{normalize_username, NoticeFilter, SessionState};
 
 use crate::avatar::AvatarCache;
 use crate::connection::{ConnectionController, SourceFactory};
-use crate::theme;
+use crate::theme::{self, BaseStyles};
 use crate::widgets;
 
 /// How often the configuration is written to disk after a change.
 const SAVE_INTERVAL: Duration = Duration::from_secs(2);
 
-/// Minimum width/height a panel may be resized to.
-const MIN_PANEL_SIZE: f32 = 140.0;
+/// Smallest a panel may be resized to before the split is abandoned.
+///
+/// Two panels narrower than this show so few characters that a single
+/// full-width panel is the better use of a tiny window.
+const MIN_PANEL_SIZE: f32 = 120.0;
+
+/// Space the split needs on top of two panels before it is worth splitting.
+const PANEL_GAP: f32 = 24.0;
+
+/// Below this width the toolbar switches to its two-row compact form.
+const COMPACT_TOOLBAR_WIDTH: f32 = 560.0;
+
+/// Below this width the brand is dropped so the controls keep their room.
+const BRAND_MIN_WIDTH: f32 = 420.0;
+
+/// How the two visible panels are arranged for the current window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Arrangement {
+    /// Side by side.
+    Horizontal,
+    /// Stacked.
+    Vertical,
+    /// The window is too small to split; only the first panel is shown.
+    Single,
+}
+
+/// Pick the arrangement that fits `width × height`.
+///
+/// The preferred mode wins while it fits; otherwise the other orientation is
+/// tried, and a window too small for either shows a single panel instead of
+/// squeezing two unusable slivers.
+fn arrangement(mode: LayoutMode, width: f32, height: f32) -> Arrangement {
+    let needed = MIN_PANEL_SIZE * 2.0 + PANEL_GAP;
+    let fits_horizontal = width >= needed;
+    let fits_vertical = height >= needed;
+    match mode {
+        LayoutMode::Horizontal if fits_horizontal => Arrangement::Horizontal,
+        LayoutMode::Horizontal if fits_vertical => Arrangement::Vertical,
+        LayoutMode::Vertical if fits_vertical => Arrangement::Vertical,
+        LayoutMode::Vertical if fits_horizontal => Arrangement::Horizontal,
+        _ => Arrangement::Single,
+    }
+}
 
 /// The live-chat reader window.
 pub struct LiveChatApp {
@@ -28,7 +69,7 @@ pub struct LiveChatApp {
     state: SessionState,
     controller: ConnectionController,
     avatars: AvatarCache,
-    base_style: egui::Style,
+    base_styles: BaseStyles,
     username_input: String,
     show_settings: bool,
     scroll_to_bottom: bool,
@@ -62,11 +103,11 @@ impl LiveChatApp {
         config: AppConfig,
         factory: SourceFactory,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let base_style = (*cc.egui_ctx.style()).clone();
-        Self::build(config, factory, base_style)
+        let base_styles = BaseStyles::capture(&cc.egui_ctx);
+        Self::build(config, factory, base_styles)
     }
 
-    /// Build the application with an explicit base style.
+    /// Build the application with explicit base styles.
     ///
     /// # Errors
     ///
@@ -75,7 +116,7 @@ impl LiveChatApp {
     pub fn build(
         config: AppConfig,
         factory: SourceFactory,
-        base_style: egui::Style,
+        base_styles: BaseStyles,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let controller = ConnectionController::new(factory)?;
         let username_input = config.chat.last_username.clone().unwrap_or_default();
@@ -85,7 +126,7 @@ impl LiveChatApp {
             state: SessionState::default(),
             controller,
             avatars: AvatarCache::default(),
-            base_style,
+            base_styles,
             username_input,
             show_settings: false,
             scroll_to_bottom: false,
@@ -184,26 +225,47 @@ impl LiveChatApp {
         (state.label(), colour)
     }
 
+    /// Push the panel and notice preferences into the aggregator.
+    ///
+    /// Hiding the chat panel also stops the feed from buffering, which is the
+    /// cheapest way to read gifts only: no message strings are retained at all.
+    fn sync_filters(&mut self) {
+        self.state.set_capture_chat(self.config.ui.layout.show_chat);
+        let notices = self.config.ui.notices;
+        self.state.set_notices(NoticeFilter {
+            join: notices.join,
+            like: notices.like,
+            share: notices.share,
+        });
+    }
+
     fn header(&mut self, ctx: &egui::Context) {
+        let window_height = ctx.available_rect().height();
         let frame = egui::Frame::new()
             .fill(ctx.style().visuals.panel_fill)
             .inner_margin(egui::Margin::symmetric(12, 8));
         egui::TopBottomPanel::top("header")
             .frame(frame)
             .show(ctx, |ui| {
-                self.header_row(ui);
-                ui.add_space(8.0);
-                self.stats_row(ui);
+                let available = ui.available_width();
+                if available >= COMPACT_TOOLBAR_WIDTH {
+                    self.wide_toolbar(ui);
+                    ui.add_space(8.0);
+                } else {
+                    self.compact_toolbar(ui, available);
+                    ui.add_space(4.0);
+                }
+                self.stats_row(ui, window_height);
             });
     }
 
-    /// Brand, connection controls and status, on one aligned line.
-    fn header_row(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+    /// One wrapping row: brand, field, connect, toggles, status and settings.
+    fn wide_toolbar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Live Chat Reader").strong().size(15.0));
             ui.add_space(14.0);
-
             ui.label(RichText::new("TikTok user").small().weak());
+
             let edit = widgets::text_field(ui, &mut self.username_input, "username", 180.0);
             let submitted = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
 
@@ -215,52 +277,130 @@ impl LiveChatApp {
                 self.connect(ui.ctx());
             }
 
+            ui.add_space(6.0);
+            self.panel_toggles(ui, false);
+
             let (text, colour) = self.status();
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .button("⚙")
-                    .on_hover_text("Layout, theme and appearance")
-                    .clicked()
-                {
-                    self.show_settings = !self.show_settings;
-                }
-                ui.add_space(6.0);
+            if ui.available_width() > 200.0 {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    self.settings_button(ui);
+                    ui.add_space(6.0);
+                    widgets::status_pill(ui, &text, colour);
+                });
+            } else {
                 widgets::status_pill(ui, &text, colour);
-            });
+                self.settings_button(ui);
+            }
         });
     }
 
-    /// Four equally wide statistic cards on a fixed grid.
-    fn stats_row(&mut self, ui: &mut egui::Ui) {
-        let stats = self.state.stats();
-        let gap = 8.0;
-        let card = ((ui.available_width() - gap * 3.0) / 4.0).max(90.0);
-
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            widgets::stat_card(
-                ui,
-                "👁",
-                "Viewers",
-                widgets::format_count(stats.viewers),
-                card,
-            );
-            widgets::stat_card(
-                ui,
-                "📈",
-                "Peak",
-                widgets::format_count(stats.peak_viewers),
-                card,
-            );
-            widgets::stat_card(ui, "❤", "Likes", widgets::format_count(stats.likes), card);
-            widgets::stat_card(
-                ui,
-                "💎",
-                "Diamonds",
-                widgets::format_count(stats.diamonds),
-                card,
-            );
+    /// Two rows for narrow windows: controls first, then the username field.
+    ///
+    /// Everything wraps instead of clipping, so the window can be dragged all
+    /// the way down to the smallest size the window manager allows.
+    fn compact_toolbar(&mut self, ui: &mut egui::Ui, available: f32) {
+        let (text, colour) = self.status();
+        ui.horizontal_wrapped(|ui| {
+            if available >= BRAND_MIN_WIDTH {
+                ui.label(RichText::new("Live Chat Reader").strong().size(15.0));
+                ui.add_space(8.0);
+            }
+            self.panel_toggles(ui, true);
+            ui.add_space(4.0);
+            widgets::status_pill(ui, &text, colour);
+            self.settings_button(ui);
         });
+
+        ui.horizontal_wrapped(|ui| {
+            // Shrink the field so it and the button share one line.
+            let button = if self.controller.is_connected() {
+                96.0
+            } else {
+                78.0
+            };
+            let field_width = (available - button - 12.0).clamp(70.0, 180.0);
+            let edit = widgets::text_field(ui, &mut self.username_input, "username", field_width);
+            let submitted = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+
+            if self.controller.is_connected() {
+                if ui.button("Disconnect").clicked() {
+                    self.disconnect();
+                }
+            } else if ui.button("Connect").clicked() || submitted {
+                self.connect(ui.ctx());
+            }
+        });
+    }
+
+    fn settings_button(&mut self, ui: &mut egui::Ui) {
+        if ui
+            .button("⚙")
+            .on_hover_text("Layout, theme and appearance")
+            .clicked()
+        {
+            self.show_settings = !self.show_settings;
+        }
+    }
+
+    /// One-click toggles so the reader can watch only chat or only gifts.
+    ///
+    /// `compact` drops the labels and keeps just the icons, which is what makes
+    /// the toolbar fit on a single line in a very narrow window.
+    fn panel_toggles(&mut self, ui: &mut egui::Ui, compact: bool) {
+        for (panel, icon) in [(PanelId::Chat, "💬"), (PanelId::Gifts, "🎁")] {
+            let visible = self.config.ui.layout.is_visible(panel);
+            let hint = if visible {
+                format!("Hide the {} panel", panel.label().to_lowercase())
+            } else {
+                format!("Show the {} panel", panel.label().to_lowercase())
+            };
+            let text = if compact {
+                (*icon).to_owned()
+            } else {
+                format!("{icon} {}", panel.label())
+            };
+            if ui
+                .selectable_label(visible, text)
+                .on_hover_text(hint)
+                .clicked()
+            {
+                self.config.ui.layout.set_visible(panel, !visible);
+                self.config_dirty = true;
+            }
+        }
+    }
+
+    /// Statistic cards, or a compact inline summary when the window is small.
+    fn stats_row(&mut self, ui: &mut egui::Ui, window_height: f32) {
+        let stats = self.state.stats();
+        let available = ui.available_width();
+        let cards = [
+            ("👁", "Viewers", widgets::format_count(stats.viewers)),
+            ("📈", "Peak", widgets::format_count(stats.peak_viewers)),
+            ("❤", "Likes", widgets::format_count(stats.likes)),
+            ("💎", "Diamonds", widgets::format_count(stats.diamonds)),
+        ];
+
+        if widgets::use_compact_stats(available, window_height) {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                for (icon, label, value) in &cards {
+                    widgets::stat_chip(ui, icon, label, value);
+                }
+            });
+            return;
+        }
+
+        let columns = widgets::stat_columns(available);
+        let card = widgets::stat_card_width(available, columns);
+        for chunk in cards.chunks(columns) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                for (icon, label, value) in chunk {
+                    widgets::stat_card(ui, icon, label, value, card);
+                }
+            });
+        }
     }
 
     fn settings_window(&mut self, ctx: &egui::Context) {
@@ -324,6 +464,18 @@ impl LiveChatApp {
                             }
                             if ui.button("⇄ Swap").clicked() {
                                 self.config.ui.layout.swap();
+                                self.config_dirty = true;
+                            }
+                        });
+                        ui.end_row();
+
+                        ui.label("Notices");
+                        ui.horizontal(|ui| {
+                            let notices = &mut self.config.ui.notices;
+                            let mut changed = ui.checkbox(&mut notices.join, "Join").changed();
+                            changed |= ui.checkbox(&mut notices.like, "Like").changed();
+                            changed |= ui.checkbox(&mut notices.share, "Share").changed();
+                            if changed {
                                 self.config_dirty = true;
                             }
                         });
@@ -425,33 +577,43 @@ impl LiveChatApp {
             }
             [first, second] => {
                 let (first, second) = (*first, *second);
+                let rect = ctx.available_rect();
                 let ratio = layout.split_ratio;
-                match layout.mode {
-                    LayoutMode::Horizontal => {
-                        let available = ctx.available_rect().width().max(1.0);
+                match arrangement(layout.mode, rect.width(), rect.height()) {
+                    Arrangement::Horizontal => {
+                        let available = rect.width().max(1.0);
                         let response = egui::SidePanel::left("panel-first")
                             .frame(frame)
                             .resizable(true)
                             .default_width(available * ratio)
-                            .width_range(MIN_PANEL_SIZE..=(available - MIN_PANEL_SIZE).max(160.0))
+                            .width_range(
+                                MIN_PANEL_SIZE..=(available - MIN_PANEL_SIZE).max(MIN_PANEL_SIZE),
+                            )
                             .show(ctx, |ui| self.draw_panel(ui, first));
                         self.remember_ratio(response.response.rect.width() / available, ratio);
                         egui::CentralPanel::default()
                             .frame(Self::panel_frame(ctx))
                             .show(ctx, |ui| self.draw_panel(ui, second));
                     }
-                    LayoutMode::Vertical => {
-                        let available = ctx.available_rect().height().max(1.0);
+                    Arrangement::Vertical => {
+                        let available = rect.height().max(1.0);
                         let response = egui::TopBottomPanel::top("panel-first")
                             .frame(frame)
                             .resizable(true)
                             .default_height(available * ratio)
-                            .height_range(MIN_PANEL_SIZE..=(available - MIN_PANEL_SIZE).max(160.0))
+                            .height_range(
+                                MIN_PANEL_SIZE..=(available - MIN_PANEL_SIZE).max(MIN_PANEL_SIZE),
+                            )
                             .show(ctx, |ui| self.draw_panel(ui, first));
                         self.remember_ratio(response.response.rect.height() / available, ratio);
                         egui::CentralPanel::default()
                             .frame(Self::panel_frame(ctx))
                             .show(ctx, |ui| self.draw_panel(ui, second));
+                    }
+                    Arrangement::Single => {
+                        egui::CentralPanel::default()
+                            .frame(frame)
+                            .show(ctx, |ui| self.draw_panel(ui, first));
                     }
                 }
             }
@@ -476,7 +638,7 @@ impl LiveChatApp {
         if self.style_dirty {
             theme::apply(
                 ctx,
-                &self.base_style,
+                &self.base_styles,
                 &self.config.ui,
                 self.config.window.opacity,
             );
@@ -488,6 +650,7 @@ impl LiveChatApp {
             self.connect(ctx);
         }
 
+        self.sync_filters();
         self.controller.drain_into(&mut self.state);
         self.avatars.poll(ctx);
 
@@ -534,7 +697,7 @@ impl Drop for LiveChatApp {
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use live_chat_core::model::{GiftEvent, User};
+    use live_chat_core::model::{FeedItem, GiftEvent, NoticeKind, User};
     use live_chat_core::source::{ChatSource, EventSender};
 
     struct ScriptedSource {
@@ -562,8 +725,9 @@ mod tests {
                 events: events.clone(),
             }) as Box<dyn ChatSource>
         });
-        let mut app =
-            LiveChatApp::build(AppConfig::default(), factory, egui::Style::default()).expect("app");
+        let ctx = egui::Context::default();
+        let mut app = LiveChatApp::build(AppConfig::default(), factory, BaseStyles::capture(&ctx))
+            .expect("app");
         // Never touch the real ~/.config/live-chat/config.toml from a test.
         app.set_config_path(Some(
             std::env::temp_dir().join(format!("live-chat-test-{}.toml", std::process::id())),
@@ -575,6 +739,20 @@ mod tests {
         for _ in 0..frames {
             let _ = ctx.run(Default::default(), |ctx| app.frame(ctx));
         }
+    }
+
+    fn viewport(width: f32, height: f32) -> egui::RawInput {
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, height),
+            )),
+            ..Default::default()
+        }
+    }
+
+    fn run_in(app: &mut LiveChatApp, ctx: &egui::Context, width: f32, height: f32) {
+        let _ = ctx.run(viewport(width, height), |ctx| app.frame(ctx));
     }
 
     #[test]
@@ -654,7 +832,7 @@ mod tests {
         assert_eq!(stats.viewers, 321);
         assert_eq!(stats.likes, 9001);
         assert_eq!(stats.diamonds, 6);
-        assert_eq!(app.state().chat().len(), 1);
+        assert_eq!(app.state().feed().len(), 1);
         assert_eq!(app.state().gifts().len(), 1);
     }
 
@@ -690,5 +868,205 @@ mod tests {
         run_frames(&mut app, &ctx, 1);
         let half = eframe::App::clear_color(&app, &ctx.style().visuals);
         assert!((half[3] - 0.5).abs() < 0.02);
+    }
+
+    #[test]
+    fn switching_to_light_repaints_with_light_visuals() {
+        // Regression: the light theme used to be rebuilt from the dark style,
+        // so the window stayed dark after choosing "Light".
+        let mut app = app(Vec::new());
+        let ctx = egui::Context::default();
+
+        app.config.ui.theme.mode = ThemeMode::Dark;
+        app.style_dirty = true;
+        run_frames(&mut app, &ctx, 1);
+        let dark = ctx.style().visuals.panel_fill;
+        assert!(ctx.style().visuals.dark_mode);
+
+        app.config.ui.theme.mode = ThemeMode::Light;
+        app.style_dirty = true;
+        run_frames(&mut app, &ctx, 1);
+        let light = ctx.style().visuals.panel_fill;
+
+        assert!(!ctx.style().visuals.dark_mode);
+        assert_ne!(dark, light);
+        assert!(light.r() > dark.r(), "light theme is not lighter");
+    }
+
+    #[test]
+    fn arrangement_prefers_the_configured_mode() {
+        assert_eq!(
+            arrangement(LayoutMode::Horizontal, 1200.0, 800.0),
+            Arrangement::Horizontal
+        );
+        assert_eq!(
+            arrangement(LayoutMode::Vertical, 1200.0, 800.0),
+            Arrangement::Vertical
+        );
+    }
+
+    #[test]
+    fn arrangement_falls_back_when_the_window_is_narrow() {
+        // 200 pt wide: too narrow to split, but tall enough to stack.
+        assert_eq!(
+            arrangement(LayoutMode::Horizontal, 200.0, 800.0),
+            Arrangement::Vertical
+        );
+        // 200 pt tall: too short to stack, but wide enough to split.
+        assert_eq!(
+            arrangement(LayoutMode::Vertical, 1200.0, 200.0),
+            Arrangement::Horizontal
+        );
+    }
+
+    #[test]
+    fn arrangement_shows_one_panel_when_nothing_fits() {
+        assert_eq!(
+            arrangement(LayoutMode::Horizontal, 120.0, 120.0),
+            Arrangement::Single
+        );
+        assert_eq!(
+            arrangement(LayoutMode::Vertical, 120.0, 120.0),
+            Arrangement::Single
+        );
+    }
+
+    #[test]
+    fn renders_at_the_smallest_window_size() {
+        // The window has no minimum size, so every layout must survive a
+        // 200 × 150 window without panicking or overflowing.
+        for mode in [LayoutMode::Horizontal, LayoutMode::Vertical] {
+            let mut app = app(Vec::new());
+            app.config.ui.layout.mode = mode;
+            let ctx = egui::Context::default();
+            run_in(&mut app, &ctx, 200.0, 150.0);
+            run_in(&mut app, &ctx, 200.0, 150.0);
+        }
+    }
+
+    #[test]
+    fn renders_across_a_range_of_window_sizes() {
+        let mut app = app(Vec::new());
+        let ctx = egui::Context::default();
+        for (width, height) in [
+            (200.0, 150.0),
+            (320.0, 240.0),
+            (480.0, 360.0),
+            (640.0, 480.0),
+            (1280.0, 800.0),
+            (1920.0, 1080.0),
+        ] {
+            run_in(&mut app, &ctx, width, height);
+        }
+    }
+
+    #[test]
+    fn hiding_chat_stops_buffering_messages() {
+        let mut app = app(vec![
+            SourceEvent::Connection(ConnectionState::Live),
+            SourceEvent::Chat {
+                user: User::new("1", "Nick", "nick", None),
+                text: "hello".to_owned(),
+            },
+        ]);
+        app.config.ui.layout.set_visible(PanelId::Chat, false);
+
+        let ctx = egui::Context::default();
+        app.username_input = "someone".to_owned();
+        app.connect(&ctx);
+        for _ in 0..50 {
+            run_frames(&mut app, &ctx, 1);
+            if app.state().connection() == &ConnectionState::Live {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        run_frames(&mut app, &ctx, 2);
+
+        assert!(!app.state().captures_chat());
+        assert!(app.state().feed().is_empty());
+    }
+
+    #[test]
+    fn notice_preferences_reach_the_aggregator() {
+        let mut app = app(Vec::new());
+        app.config.ui.notices.like = false;
+        app.config.ui.notices.share = false;
+        let ctx = egui::Context::default();
+        run_frames(&mut app, &ctx, 1);
+
+        let filter = app.state().notices();
+        assert!(filter.join);
+        assert!(!filter.like);
+        assert!(!filter.share);
+    }
+
+    #[test]
+    fn notices_appear_in_the_feed() {
+        let mut app = app(vec![
+            SourceEvent::Connection(ConnectionState::Live),
+            SourceEvent::Join {
+                user: User::new("1", "Nick", "nick", None),
+            },
+            SourceEvent::Like {
+                user: User::new("2", "Ada", "ada", None),
+                count: 5,
+            },
+            SourceEvent::Share {
+                user: User::new("3", "Zoe", "zoe", None),
+            },
+        ]);
+
+        let ctx = egui::Context::default();
+        app.username_input = "someone".to_owned();
+        app.connect(&ctx);
+        for _ in 0..50 {
+            run_frames(&mut app, &ctx, 1);
+            if app.state().feed().len() == 3 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let kinds: Vec<_> = app
+            .state()
+            .feed()
+            .iter()
+            .map(|item| match item {
+                FeedItem::Notice(notice) => notice.kind,
+                FeedItem::Message(_) => panic!("expected a notice"),
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                NoticeKind::Join,
+                NoticeKind::Like { count: 5 },
+                NoticeKind::Share
+            ]
+        );
+    }
+
+    #[test]
+    fn settings_window_renders_every_control() {
+        let mut app = app(Vec::new());
+        app.show_settings = true;
+        let ctx = egui::Context::default();
+        run_in(&mut app, &ctx, 1280.0, 800.0);
+        run_in(&mut app, &ctx, 1280.0, 800.0);
+        // The window must survive a window too small to hold it.
+        run_in(&mut app, &ctx, 200.0, 150.0);
+    }
+
+    #[test]
+    fn panel_toggles_flip_visibility() {
+        let mut app = app(Vec::new());
+        let ctx = egui::Context::default();
+        run_frames(&mut app, &ctx, 1);
+
+        let before = app.config().ui.layout.is_visible(PanelId::Chat);
+        app.config.ui.layout.set_visible(PanelId::Chat, !before);
+        run_frames(&mut app, &ctx, 1);
+        assert_eq!(app.config().ui.layout.is_visible(PanelId::Chat), !before);
     }
 }

@@ -11,9 +11,10 @@
 mod app;
 
 pub use app::{
-    AppConfig, ChatConfig, LayoutConfig, LayoutMode, PanelId, ThemeConfig, ThemeMode, UiConfig,
-    WindowConfig, CONFIG_DIR_NAME, CONFIG_FILE_NAME, MAX_FONT_SCALE, MAX_OPACITY, MAX_SPLIT_RATIO,
-    MIN_FONT_SCALE, MIN_OPACITY, MIN_SPLIT_RATIO,
+    AppConfig, ChatConfig, LayoutConfig, LayoutMode, NoticeConfig, PanelId, ThemeConfig, ThemeMode,
+    UiConfig, WindowConfig, CONFIG_DIR_NAME, CONFIG_FILE_NAME, MAX_FONT_SCALE, MAX_OPACITY,
+    MAX_SPLIT_RATIO, MAX_WINDOW_HEIGHT, MAX_WINDOW_WIDTH, MIN_FONT_SCALE, MIN_OPACITY,
+    MIN_SPLIT_RATIO, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH,
 };
 
 use std::path::{Path, PathBuf};

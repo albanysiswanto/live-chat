@@ -34,6 +34,23 @@ pub enum SourceEvent {
     Viewers(u64),
     /// The room reported a new *total* like count.
     Likes(u64),
+    /// A viewer entered the room.
+    Join {
+        /// The viewer that joined.
+        user: User,
+    },
+    /// A viewer sent likes.
+    Like {
+        /// The viewer that liked.
+        user: User,
+        /// Likes sent in this burst.
+        count: u64,
+    },
+    /// A viewer shared the stream.
+    Share {
+        /// The viewer that shared.
+        user: User,
+    },
 }
 
 /// A live event source for one platform.

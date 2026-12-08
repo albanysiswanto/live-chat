@@ -25,10 +25,10 @@ enforced by the manifest, not by convention.
 
 | Module | Responsibility |
 |---|---|
-| `model` | `User`, `ChatMessage`, `GiftEvent`, `Stats`, `ConnectionState` |
+| `model` | `User`, `ChatMessage`, `GiftEvent`, `NoticeKind`, `Notice`, `FeedItem`, `Stats`, `ConnectionState` |
 | `source` | `ChatSource` trait, `SourceEvent`, the event channel types |
-| `state` | `SessionState` — folds `SourceEvent`s into view state |
-| `buffer` | `ChatBuffer`, a bounded ring buffer (default 500) |
+| `state` | `SessionState` — folds `SourceEvent`s into view state; `NoticeFilter` |
+| `feed` | `FeedBuffer`, a bounded ring buffer of `FeedItem`s (default 500) |
 | `gift` | `GiftBook` — merges gift streaks and counts diamonds once |
 | `backoff` | `Backoff` — exponential delay with jitter and a cap |
 | `username` | `normalize_username` |
@@ -54,9 +54,9 @@ so a hand-edited or corrupted file can never produce an unusable window.
 
 | Module | Responsibility |
 |---|---|
-| `app` | `LiveChatApp` — header, settings window, panel layout, autosave |
-| `theme` | theme preference, font scaling, panel alpha, per-user colours |
-| `widgets` | `chat_panel`, `gifts_panel`, `stat_card`, `panel_header`, `text_field`, `status_pill` |
+| `app` | `LiveChatApp` — header, settings window, `Arrangement`, autosave |
+| `theme` | `BaseStyles`, theme preference, font scaling, panel alpha, per-user colours |
+| `widgets` | `chat_panel`, `gifts_panel`, `stat_card`, `stat_chip`, `panel_header`, `text_field`, `status_pill` |
 | `avatar` | `AvatarCache` — memory textures + disk cache + placeholders |
 | `connection` | `ConnectionController` — owns the Tokio runtime and the task |
 | `demo` | `DemoSource` — scripted stream for `--demo` |
@@ -94,7 +94,12 @@ so a network blip does not wipe the viewer count, likes or diamonds.
 
 ## Rendering budget
 
-* Chat is a bounded ring buffer (500 messages) — memory is constant.
+* The chat feed is a bounded ring buffer (500 `FeedItem`s) holding both chat
+  lines and activity notices — memory is constant. A notice is a single
+  `LayoutJob` line, so it costs a fraction of a two-line chat row.
+* Hiding the chat panel sets `capture_chat = false`, so incoming chat and
+  notices are dropped instead of buffered. Gifts-only mode therefore retains no
+  message strings at all.
 * Gift lines are bounded too (200) and merged by streak id, so a 10 000-combo
   streak is still one row.
 * Both feeds are virtualised with `ScrollArea::show_rows`: only the rows inside
@@ -130,6 +135,25 @@ egui has two traps that cost real debugging time, so they are written down here:
 paint into it with `new_child`, which keeps every column on a rigid grid. The
 `stat_cards_form_a_rigid_grid` test renders three frames and asserts the cards
 do not move.
+
+### Responsive degradation
+
+The window has no minimum size, so the layout has to survive very small
+viewports. It degrades in a fixed order, each step decided by a pure function
+that is unit-tested without a GPU:
+
+| Step | Trigger | Effect |
+|---|---|---|
+| Toolbar | width < 560 pt | two rows: icon-only panel toggles + status + ⚙, then the username field and Connect |
+| Stat cards | width < 4 × 96 pt + gaps | 4 → 2 → 1 columns (`widgets::stat_columns`) |
+| Stat chips | card grid would take > 40 % of the height | one wrapped row of inline chips (`widgets::use_compact_stats`) |
+| Panels | width < 2 × 120 pt + 24 pt gap | `Arrangement::Single` — one full-width panel instead of two slivers |
+
+`Arrangement` (`Horizontal` → `Vertical` → `Single`) is computed by
+`app::arrangement(mode, width, height)` and covered by
+`arrangement_falls_back_when_the_window_is_narrow`,
+`arrangement_shows_one_panel_when_nothing_fits` and
+`renders_across_a_range_of_window_sizes`.
 
 ## Error handling
 

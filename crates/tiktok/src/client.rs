@@ -202,12 +202,14 @@ impl TikTokSource {
                 .await?;
         }
 
+        let mut events = Vec::new();
         for message in &response.messages {
-            let Some(event) = parse::decode_event(&message.method, &message.payload) else {
-                continue;
-            };
-            if !emit(tx, event) {
-                return Ok(false);
+            events.clear();
+            parse::decode_events(&message.method, &message.payload, &mut events);
+            for event in events.drain(..) {
+                if !emit(tx, event) {
+                    return Ok(false);
+                }
             }
         }
 

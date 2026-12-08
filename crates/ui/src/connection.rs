@@ -188,7 +188,7 @@ mod tests {
         }
 
         assert_eq!(state.stats().viewers, 42);
-        assert_eq!(state.chat().len(), 1);
+        assert_eq!(state.feed().len(), 1);
         assert_eq!(state.connection(), &ConnectionState::Live);
     }
 

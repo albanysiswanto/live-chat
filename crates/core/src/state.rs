@@ -5,18 +5,62 @@
 //! to drive from a mock [`ChatSource`](crate::ChatSource) in an integration
 //! test.
 
-use crate::buffer::{ChatBuffer, DEFAULT_CAPACITY};
+use crate::feed::{FeedBuffer, DEFAULT_CAPACITY};
 use crate::gift::{GiftBook, DEFAULT_CAPACITY as GIFT_CAPACITY};
-use crate::model::{ChatMessage, ConnectionState, GiftEvent, Stats};
+use crate::model::{ChatMessage, ConnectionState, GiftEvent, Notice, NoticeKind, Stats};
 use crate::source::SourceEvent;
 
-/// Everything the UI needs to draw the chat, gift and header sections.
+/// Which activity notices should be recorded.
+///
+/// Filtering happens while the event is applied, so a disabled notice kind
+/// never allocates a row in the feed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoticeFilter {
+    /// Record "viewer joined" notices.
+    pub join: bool,
+    /// Record "viewer liked" notices.
+    pub like: bool,
+    /// Record "viewer shared" notices.
+    pub share: bool,
+}
+
+impl Default for NoticeFilter {
+    fn default() -> Self {
+        Self {
+            join: true,
+            like: true,
+            share: true,
+        }
+    }
+}
+
+impl NoticeFilter {
+    /// `true` when `kind` should be recorded.
+    #[must_use]
+    pub fn allows(&self, kind: NoticeKind) -> bool {
+        match kind {
+            NoticeKind::Join => self.join,
+            NoticeKind::Like { .. } => self.like,
+            NoticeKind::Share => self.share,
+        }
+    }
+
+    /// `true` when no notice kind is recorded.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        !self.join && !self.like && !self.share
+    }
+}
+
+/// Everything the UI needs to draw the activity feed, gift list and header.
 #[derive(Debug, Clone)]
 pub struct SessionState {
     connection: ConnectionState,
     stats: Stats,
-    chat: ChatBuffer,
+    feed: FeedBuffer,
     gifts: GiftBook,
+    notices: NoticeFilter,
+    capture_chat: bool,
     next_seq: u64,
 }
 
@@ -33,8 +77,10 @@ impl SessionState {
         Self {
             connection: ConnectionState::Idle,
             stats: Stats::default(),
-            chat: ChatBuffer::new(chat_capacity),
+            feed: FeedBuffer::new(chat_capacity),
             gifts: GiftBook::new(gift_capacity),
+            notices: NoticeFilter::default(),
+            capture_chat: true,
             next_seq: 0,
         }
     }
@@ -51,10 +97,10 @@ impl SessionState {
         self.stats
     }
 
-    /// Retained chat messages.
+    /// Retained activity feed rows (chat lines and notices, in order).
     #[must_use]
-    pub fn chat(&self) -> &ChatBuffer {
-        &self.chat
+    pub fn feed(&self) -> &FeedBuffer {
+        &self.feed
     }
 
     /// Retained gift lines.
@@ -63,13 +109,41 @@ impl SessionState {
         &self.gifts
     }
 
-    /// Reset counters, chat and gifts, keeping the buffer capacities.
+    /// Which notice kinds are currently recorded.
+    #[must_use]
+    pub fn notices(&self) -> NoticeFilter {
+        self.notices
+    }
+
+    /// Replace the notice filter.
+    ///
+    /// Rows already in the feed are kept; only future events are filtered.
+    pub fn set_notices(&mut self, filter: NoticeFilter) {
+        self.notices = filter;
+    }
+
+    /// `true` while chat lines and notices are recorded.
+    #[must_use]
+    pub fn captures_chat(&self) -> bool {
+        self.capture_chat
+    }
+
+    /// Enable or disable recording of chat lines and notices.
+    ///
+    /// When chat is hidden the UI calls this with `false`: incoming text is
+    /// dropped instead of being retained, which keeps the feed buffer empty and
+    /// avoids holding on to message strings nobody will read.
+    pub fn set_capture_chat(&mut self, capture: bool) {
+        self.capture_chat = capture;
+    }
+
+    /// Reset counters, feed and gifts, keeping the buffer capacities.
     ///
     /// Called when a new connection starts so that stats never leak from a
     /// previous stream.
     pub fn reset_session(&mut self) {
         self.stats.reset();
-        self.chat.clear();
+        self.feed.clear();
         self.gifts.clear();
         self.next_seq = 0;
     }
@@ -87,17 +161,37 @@ impl SessionState {
                 self.connection = state;
             }
             SourceEvent::Chat { user, text } => {
-                if text.is_empty() {
+                if text.is_empty() || !self.capture_chat {
                     return;
                 }
-                let seq = self.next_seq;
-                self.next_seq = self.next_seq.wrapping_add(1);
-                self.chat.push(ChatMessage::new(seq, user, text));
+                let seq = self.take_seq();
+                self.feed.push_message(ChatMessage::new(seq, user, text));
             }
             SourceEvent::Gift(gift) => self.apply_gift(*gift),
             SourceEvent::Viewers(viewers) => self.stats.set_viewers(viewers),
             SourceEvent::Likes(total) => self.stats.set_likes(total),
+            SourceEvent::Join { user } => self.apply_notice(user, NoticeKind::Join),
+            SourceEvent::Like { user, count } => {
+                if count > 0 {
+                    self.apply_notice(user, NoticeKind::Like { count });
+                }
+            }
+            SourceEvent::Share { user } => self.apply_notice(user, NoticeKind::Share),
         }
+    }
+
+    fn take_seq(&mut self) -> u64 {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
+        seq
+    }
+
+    fn apply_notice(&mut self, user: crate::model::User, kind: NoticeKind) {
+        if !self.capture_chat || !self.notices.allows(kind) {
+            return;
+        }
+        let seq = self.take_seq();
+        self.feed.push_notice(Notice::new(seq, user, kind));
     }
 
     fn apply_gift(&mut self, gift: GiftEvent) {
@@ -124,7 +218,7 @@ impl SessionState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::User;
+    use crate::model::{FeedItem, User};
 
     fn user() -> User {
         User::new(
@@ -147,28 +241,29 @@ mod tests {
         }))
     }
 
+    fn chat(text: &str) -> SourceEvent {
+        SourceEvent::Chat {
+            user: user(),
+            text: text.to_owned(),
+        }
+    }
+
     #[test]
     fn chat_events_fill_the_buffer_with_increasing_seq() {
         let mut state = SessionState::new(3, 10);
         for i in 0..5 {
-            state.apply(SourceEvent::Chat {
-                user: user(),
-                text: format!("hello {i}"),
-            });
+            state.apply(chat(&format!("hello {i}")));
         }
-        assert_eq!(state.chat().len(), 3);
-        let seqs: Vec<_> = state.chat().iter().map(|m| m.seq).collect();
+        assert_eq!(state.feed().len(), 3);
+        let seqs: Vec<_> = state.feed().iter().map(FeedItem::seq).collect();
         assert_eq!(seqs, vec![2, 3, 4]);
     }
 
     #[test]
     fn empty_chat_messages_are_dropped() {
         let mut state = SessionState::default();
-        state.apply(SourceEvent::Chat {
-            user: user(),
-            text: String::new(),
-        });
-        assert!(state.chat().is_empty());
+        state.apply(chat(""));
+        assert!(state.feed().is_empty());
     }
 
     #[test]
@@ -213,7 +308,7 @@ mod tests {
 
         state.apply(SourceEvent::Connection(ConnectionState::Connecting));
         assert_eq!(state.stats().likes, 0);
-        assert!(state.chat().is_empty());
+        assert!(state.feed().is_empty());
         assert!(state.gifts().is_empty());
     }
 
@@ -228,5 +323,112 @@ mod tests {
         assert_eq!(state.stats().viewers, 7);
         assert_eq!(state.stats().likes, 3);
         assert_eq!(state.drain(&mut rx), 0);
+    }
+
+    #[test]
+    fn join_like_and_share_become_notices() {
+        let mut state = SessionState::default();
+        state.apply(SourceEvent::Join { user: user() });
+        state.apply(SourceEvent::Like {
+            user: user(),
+            count: 4,
+        });
+        state.apply(SourceEvent::Share { user: user() });
+
+        assert_eq!(state.feed().len(), 3);
+        let kinds: Vec<_> = state
+            .feed()
+            .iter()
+            .map(|item| match item {
+                FeedItem::Notice(notice) => notice.kind,
+                FeedItem::Message(_) => panic!("expected a notice"),
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                NoticeKind::Join,
+                NoticeKind::Like { count: 4 },
+                NoticeKind::Share
+            ]
+        );
+    }
+
+    #[test]
+    fn zero_like_bursts_are_ignored() {
+        let mut state = SessionState::default();
+        state.apply(SourceEvent::Like {
+            user: user(),
+            count: 0,
+        });
+        assert!(state.feed().is_empty());
+    }
+
+    #[test]
+    fn notice_filter_drops_disabled_kinds() {
+        let mut state = SessionState::default();
+        state.set_notices(NoticeFilter {
+            join: false,
+            like: true,
+            share: false,
+        });
+
+        state.apply(SourceEvent::Join { user: user() });
+        state.apply(SourceEvent::Like {
+            user: user(),
+            count: 2,
+        });
+        state.apply(SourceEvent::Share { user: user() });
+
+        assert_eq!(state.feed().len(), 1);
+        assert!(matches!(
+            state.feed().get(0),
+            Some(FeedItem::Notice(Notice {
+                kind: NoticeKind::Like { count: 2 },
+                ..
+            }))
+        ));
+    }
+
+    #[test]
+    fn notice_filter_reports_when_everything_is_off() {
+        assert!(NoticeFilter::default().allows(NoticeKind::Join));
+        assert!(NoticeFilter {
+            join: false,
+            like: false,
+            share: false,
+        }
+        .is_empty());
+    }
+
+    #[test]
+    fn disabling_chat_capture_stops_buffering() {
+        let mut state = SessionState::default();
+        state.set_capture_chat(false);
+        state.apply(chat("hidden"));
+        state.apply(SourceEvent::Join { user: user() });
+        assert!(state.feed().is_empty());
+        assert!(!state.captures_chat());
+
+        // Gifts and stats keep working while chat is off.
+        state.apply(gift("g1", 2, 5, true));
+        state.apply(SourceEvent::Viewers(9));
+        assert_eq!(state.stats().diamonds, 10);
+        assert_eq!(state.stats().viewers, 9);
+
+        state.set_capture_chat(true);
+        state.apply(chat("visible"));
+        assert_eq!(state.feed().len(), 1);
+    }
+
+    #[test]
+    fn chat_and_notices_share_one_sequence() {
+        let mut state = SessionState::default();
+        state.apply(chat("a"));
+        state.apply(SourceEvent::Join { user: user() });
+        state.apply(chat("b"));
+
+        let seqs: Vec<_> = state.feed().iter().map(FeedItem::seq).collect();
+        assert_eq!(seqs, vec![0, 1, 2]);
     }
 }

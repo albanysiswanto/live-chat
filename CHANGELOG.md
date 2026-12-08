@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Activity notices** — the chat feed now also shows viewers joining, likes
+  and shares, interleaved with the chat lines in arrival order. Each notice is
+  a single compact line (`👋 Rina joined`, `❤ Budi liked ×12`, `🔗 Sinta
+  shared`) so it costs far less memory than a full chat row.
+- **Notice filters** — join, like and share notices can each be switched off in
+  the settings window.
+- **Panel toggles** — one-click 💬/🎁 buttons in the toolbar hide or show the
+  chat and gift panels, so the reader can watch only chat or only gifts.
+  Hiding the chat panel also stops the feed from buffering, which is the
+  cheapest way to read gifts only: no message strings are retained at all.
+- **Responsive layout** — the window has no minimum size any more. The toolbar
+  wraps, the stat cards drop from four columns to two and then to one, and
+  below that they collapse into a single row of inline chips. When the window
+  is too small to split, the two panels fall back to a single full-width panel
+  instead of two unusable slivers.
+
 ### Changed
 
 - **Memory footprint** — the avatar cache is now a hard-bounded LRU of 128
@@ -22,16 +40,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Window** — the depth buffer, stencil buffer and multisampling are disabled,
   and the Tokio runtime uses 512 KiB thread stacks.
 - **Header** — rebuilt as a two-row grid: a toolbar row (brand, username field,
-  connect button, status pill, settings) and a four-column row of fixed-size
-  stat cards. The username field is now exactly as tall as the buttons.
+  connect button, panel toggles, status pill, settings) and a four-column row
+  of fixed-size stat cards. The username field is now exactly as tall as the
+  buttons. Narrow windows switch to a two-row compact toolbar with icon-only
+  toggles.
 - **Panels** — every panel uses the same frame and inner margin, and the chat
   and gift rows are laid out on explicit column rectangles so avatars, names
   and the right-aligned gift cost line up across rows.
 - **Settings** — the settings window is a two-column grid with aligned labels
-  and controls.
+  and controls, including the new notice filters.
+- **Protocol** — `WebcastMemberMessage` and `WebcastSocialMessage` are decoded
+  alongside the existing messages, and `decode_events` now reuses the caller's
+  buffer instead of allocating a `Vec` per event.
 
 ### Fixed
 
+- **Light theme** — choosing *Light* used to keep the dark visuals, because the
+  light style was rebuilt from the captured dark style. Both themes are now
+  captured and scaled independently, so switching repaints correctly.
+- **Window size** — the window could not be shrunk below 640 × 420 because of
+  a hard `with_min_inner_size` clamp; it now resizes freely down to whatever
+  the window manager allows.
 - Stat cards no longer staircase downwards when the header is laid out inside
   an `egui::Grid`.
 - Gift rows no longer collapse their columns to the content width, which left

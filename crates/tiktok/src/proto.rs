@@ -245,6 +245,46 @@ pub struct LikeMessage {
     pub user: Option<User>,
 }
 
+/// A viewer entering the room.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MemberMessage {
+    /// Shared fields.
+    #[prost(message, optional, tag = "1")]
+    pub common: Option<Common>,
+    /// The viewer that entered.
+    #[prost(message, optional, tag = "2")]
+    pub user: Option<User>,
+    /// Viewers in the room after the join.
+    #[prost(int64, tag = "3")]
+    pub member_count: i64,
+    /// `1` for a normal join, `2` for a subscribe, ...
+    #[prost(int32, tag = "10")]
+    pub action_id: i32,
+    /// Human readable description of the action.
+    #[prost(string, tag = "11")]
+    pub action_description: String,
+}
+
+/// A share or follow event.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SocialMessage {
+    /// Shared fields.
+    #[prost(message, optional, tag = "1")]
+    pub common: Option<Common>,
+    /// The viewer that shared or followed.
+    #[prost(message, optional, tag = "2")]
+    pub user: Option<User>,
+    /// Share channel.
+    #[prost(int64, tag = "3")]
+    pub share_type: i64,
+    /// Action code; `3` marks a share, `1` a follow.
+    #[prost(int64, tag = "4")]
+    pub action: i64,
+    /// Number of follows accumulated by the room.
+    #[prost(int64, tag = "6")]
+    pub follow_count: i64,
+}
+
 /// Periodic viewer statistics.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RoomUserSeqMessage {

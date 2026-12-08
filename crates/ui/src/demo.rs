@@ -27,6 +27,17 @@ const CHAT: &[(&str, &str, &str)] = &[
     ("u10", "Fajar", "suaranya jernih banget"),
 ];
 
+const JOINERS: &[(&str, &str)] = &[
+    ("u11", "Nadia"),
+    ("u12", "Rizky"),
+    ("u13", "Wulan"),
+    ("u14", "Bayu"),
+];
+
+const LIKERS: &[(&str, &str, u32)] = &[("u2", "Budi", 12), ("u5", "Maya", 4), ("u9", "Lia", 30)];
+
+const SHARERS: &[(&str, &str)] = &[("u3", "Sinta"), ("u7", "Putri")];
+
 const GIFTS: &[(&str, &str, u32)] = &[
     ("5655", "Rose", 1),
     ("5827", "TikTok", 1),
@@ -65,6 +76,7 @@ impl ChatSource for DemoSource {
         let mut likes = 8_400u64;
         let mut chat_index = 0usize;
         let mut gift_index = 0usize;
+        let mut notice_index = 0usize;
 
         loop {
             viewers = viewers.saturating_add(3);
@@ -85,6 +97,36 @@ impl ChatSource for DemoSource {
                 .is_err()
             {
                 return;
+            }
+
+            // Interleave the activity notices so every feed kind is visible.
+            let notice = match notice_index % 4 {
+                0 => {
+                    let (id, nickname) = JOINERS[notice_index / 4 % JOINERS.len()];
+                    Some(SourceEvent::Join {
+                        user: user(id, nickname),
+                    })
+                }
+                1 => {
+                    let (id, nickname, count) = LIKERS[notice_index / 4 % LIKERS.len()];
+                    Some(SourceEvent::Like {
+                        user: user(id, nickname),
+                        count: count.into(),
+                    })
+                }
+                2 => {
+                    let (id, nickname) = SHARERS[notice_index / 4 % SHARERS.len()];
+                    Some(SourceEvent::Share {
+                        user: user(id, nickname),
+                    })
+                }
+                _ => None,
+            };
+            notice_index += 1;
+            if let Some(event) = notice {
+                if tx.send(event).is_err() {
+                    return;
+                }
             }
 
             if chat_index % 3 == 0 {

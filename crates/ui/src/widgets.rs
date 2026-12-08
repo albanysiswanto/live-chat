@@ -1,12 +1,12 @@
-//! Reusable widgets: avatars, header cards, the chat feed and the gift feed.
+//! Reusable widgets: avatars, header cards, the activity feed and the gift feed.
 //!
 //! Both feeds are virtualised: [`egui::ScrollArea::show_rows`] lays out only the
-//! rows that are actually on screen, so a full 500-message buffer costs the same
-//! as a handful of lines. That requires every row to have the same height, which
-//! is also what gives the two panels their aligned grid.
+//! rows that are actually on screen, so a full 500-row buffer costs the same as
+//! a handful of lines. That requires every row to have the same height, which is
+//! also what gives the two panels their aligned grid.
 
 use egui::{Align, Color32, Label, Layout, RichText, Sense, TextStyle, Ui, Vec2};
-use live_chat_core::model::User;
+use live_chat_core::model::{FeedItem, Notice, NoticeKind, User};
 use live_chat_core::SessionState;
 
 use crate::avatar::AvatarCache;
@@ -23,6 +23,12 @@ const GUTTER: f32 = 8.0;
 
 /// Width reserved for the gift name, repeat and diamond count.
 const GIFT_INFO_WIDTH: f32 = 132.0;
+
+/// Narrowest a statistic card may become before the row drops a column.
+const MIN_STAT_CARD: f32 = 96.0;
+
+/// Gap between statistic cards.
+const STAT_GAP: f32 = 8.0;
 
 /// Draw a user avatar, falling back to a coloured circle with the initial.
 pub fn avatar(ui: &mut Ui, cache: &mut AvatarCache, user: &User, size: f32) {
@@ -67,6 +73,48 @@ pub fn row_height(ui: &Ui) -> f32 {
 
 /// Height of a header statistic card.
 pub const STAT_CARD_HEIGHT: f32 = 44.0;
+
+/// How many statistic cards fit side by side in `available` points.
+///
+/// The header keeps four columns while they stay readable, then falls back to a
+/// 2×2 block and finally to a single column, so the window can be shrunk to any
+/// size without the cards overflowing.
+#[must_use]
+pub fn stat_columns(available: f32) -> usize {
+    for columns in [4, 2, 1] {
+        let card = (available - STAT_GAP * (columns as f32 - 1.0)) / columns as f32;
+        if card >= MIN_STAT_CARD {
+            return columns;
+        }
+    }
+    1
+}
+
+/// Width of one statistic card when `columns` share `available` points.
+#[must_use]
+pub fn stat_card_width(available: f32, columns: usize) -> f32 {
+    let columns = columns.max(1) as f32;
+    ((available - STAT_GAP * (columns - 1.0)) / columns).max(1.0)
+}
+
+/// `true` when the header should fall back to compact inline statistics.
+///
+/// The card grid needs one row per group of [`stat_columns`]; when that would
+/// eat more than 40 % of the window height the cards are replaced by a single
+/// wrapped line so the feeds keep most of the space.
+#[must_use]
+pub fn use_compact_stats(available_width: f32, window_height: f32) -> bool {
+    let columns = stat_columns(available_width);
+    let rows = 4usize.div_ceil(columns);
+    let needed = rows as f32 * STAT_CARD_HEIGHT + rows.saturating_sub(1) as f32 * STAT_GAP;
+    needed > (window_height * 0.4).max(STAT_CARD_HEIGHT)
+}
+
+/// Draw one compact statistic (`👁 1,284`) for very small windows.
+pub fn stat_chip(ui: &mut Ui, icon: &str, label: &str, value: impl std::fmt::Display) {
+    ui.label(RichText::new(format!("{icon} {value}")).small())
+        .on_hover_text(label);
+}
 
 /// A rounded card showing one header statistic.
 ///
@@ -157,22 +205,56 @@ fn avatar_rect(row: egui::Rect) -> egui::Rect {
     )
 }
 
-/// Draw the live chat feed.
+/// Build the single-line layout of an activity notice.
 ///
-/// The feed sticks to the newest message but pauses as soon as the user scrolls
-/// up; `scroll_to_bottom` forces it back down on the next frame.
+/// A [`egui::text::LayoutJob`] is used instead of several labels so the line
+/// truncates as a whole and never pushes the row wider than the panel.
+fn notice_job(ui: &Ui, notice: &Notice) -> egui::text::LayoutJob {
+    let font = TextStyle::Small.resolve(ui.style());
+    let weak = ui.visuals().weak_text_color();
+    let name = notice.user.display_name();
+
+    let mut job = egui::text::LayoutJob::default();
+    let mut push = |text: &str, color: Color32| {
+        job.append(
+            text,
+            0.0,
+            egui::TextFormat {
+                font_id: font.clone(),
+                color,
+                ..Default::default()
+            },
+        );
+    };
+
+    push(notice.kind.icon(), weak);
+    push(" ", weak);
+    push(name, user_color(name));
+    push(" ", weak);
+    push(notice.kind.verb(), weak);
+    if let NoticeKind::Like { count } = notice.kind {
+        push(" ×", weak);
+        push(&format_count(count), ACCENT);
+    }
+    job
+}
+
+/// Draw the activity feed: chat lines and join/like/share notices, in order.
+///
+/// The feed sticks to the newest row but pauses as soon as the user scrolls up;
+/// `scroll_to_bottom` forces it back down on the next frame.
 pub fn chat_panel(
     ui: &mut Ui,
     state: &SessionState,
     cache: &mut AvatarCache,
     scroll_to_bottom: &mut bool,
 ) {
-    let chat = state.chat();
-    if panel_header(ui, "Chat", chat.len(), Some("⤓ Latest")) {
+    let feed = state.feed();
+    if panel_header(ui, "Chat", feed.len(), Some("⤓ Latest")) {
         *scroll_to_bottom = true;
     }
 
-    if chat.is_empty() {
+    if feed.is_empty() {
         empty_hint(ui, "No messages yet.");
         return;
     }
@@ -187,9 +269,9 @@ pub fn chat_panel(
         *scroll_to_bottom = false;
     }
 
-    area.show_rows(ui, height, chat.len(), |ui, rows| {
+    area.show_rows(ui, height, feed.len(), |ui, rows| {
         for index in rows {
-            let Some(message) = chat.get(index) else {
+            let Some(item) = feed.get(index) else {
                 continue;
             };
             let width = ui.available_width();
@@ -201,7 +283,7 @@ pub fn chat_panel(
                 avatar_rect(rect),
                 Layout::left_to_right(Align::Center),
                 |ui| {
-                    avatar(ui, cache, &message.user, AVATAR_SIZE);
+                    avatar(ui, cache, item.user(), AVATAR_SIZE);
                 },
             );
 
@@ -209,16 +291,25 @@ pub fn chat_panel(
                 egui::pos2(rect.min.x + AVATAR_SIZE + GUTTER, rect.min.y),
                 rect.max,
             );
-            at_rect(ui, text_rect, Layout::top_down(Align::Min), |ui| {
-                ui.label(
-                    RichText::new(message.user.display_name())
-                        .small()
-                        .strong()
-                        .color(user_color(message.user.display_name())),
-                );
-                ui.add(Label::new(&message.text).truncate())
-                    .on_hover_text(&message.text);
-            });
+            match item {
+                FeedItem::Message(message) => {
+                    at_rect(ui, text_rect, Layout::top_down(Align::Min), |ui| {
+                        ui.label(
+                            RichText::new(message.user.display_name())
+                                .small()
+                                .strong()
+                                .color(user_color(message.user.display_name())),
+                        );
+                        ui.add(Label::new(&message.text).truncate())
+                            .on_hover_text(&message.text);
+                    });
+                }
+                FeedItem::Notice(notice) => {
+                    at_rect(ui, text_rect, Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(Label::new(notice_job(ui, notice)).truncate());
+                    });
+                }
+            }
         }
     });
 }
@@ -342,28 +433,31 @@ mod tests {
         User::new("1", "Nick", "nick", None)
     }
 
+    fn viewport(width: f32, height: f32) -> egui::RawInput {
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, height),
+            )),
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn stat_cards_form_a_rigid_grid() {
         // Regression: a `Frame` inside a `Grid` cell made the cards staircase
         // downwards a little more on every frame.
         let ctx = egui::Context::default();
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1100.0, 720.0),
-            )),
-            ..Default::default()
-        };
+        let input = viewport(1100.0, 720.0);
 
         let mut previous: Option<Vec<egui::Rect>> = None;
         for _ in 0..3 {
             let mut rects = Vec::new();
             let _ = ctx.run(input.clone(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    let gap = 8.0;
-                    let card = ((ui.available_width() - gap * 3.0) / 4.0).max(90.0);
+                    let card = stat_card_width(ui.available_width(), 4);
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = gap;
+                        ui.spacing_mut().item_spacing.x = STAT_GAP;
                         for _ in 0..4 {
                             rects.push(stat_card(ui, "👁", "Viewers", 28, card));
                         }
@@ -378,13 +472,30 @@ mod tests {
                 assert_eq!(rect.height(), STAT_CARD_HEIGHT);
             }
             for pair in rects.windows(2) {
-                assert_eq!(pair[1].min.x - pair[0].min.x, first.width() + 8.0);
+                assert_eq!(pair[1].min.x - pair[0].min.x, first.width() + STAT_GAP);
             }
             if let Some(previous) = &previous {
                 assert_eq!(previous, &rects, "the grid moved between frames");
             }
             previous = Some(rects);
         }
+    }
+
+    #[test]
+    fn stat_columns_shrink_with_the_window() {
+        assert_eq!(stat_columns(1100.0), 4);
+        assert_eq!(stat_columns(520.0), 4);
+        assert_eq!(stat_columns(400.0), 2);
+        assert_eq!(stat_columns(240.0), 2);
+        assert_eq!(stat_columns(150.0), 1);
+        assert_eq!(stat_columns(0.0), 1);
+    }
+
+    #[test]
+    fn stat_card_width_never_goes_negative() {
+        assert!(stat_card_width(0.0, 4) > 0.0);
+        assert!(stat_card_width(10.0, 4) > 0.0);
+        assert_eq!(stat_card_width(100.0, 1), 100.0);
     }
 
     #[test]
@@ -402,6 +513,26 @@ mod tests {
         let mut cache = AvatarCache::new(None);
         let mut scroll = false;
         let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                chat_panel(ui, &state, &mut cache, &mut scroll);
+            });
+        });
+    }
+
+    #[test]
+    fn notices_render_inside_the_feed() {
+        let ctx = egui::Context::default();
+        let mut state = SessionState::default();
+        state.apply(SourceEvent::Join { user: user() });
+        state.apply(SourceEvent::Like {
+            user: user(),
+            count: 1_200,
+        });
+        state.apply(SourceEvent::Share { user: user() });
+
+        let mut cache = AvatarCache::new(None);
+        let mut scroll = false;
+        let _ = ctx.run(viewport(600.0, 400.0), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 chat_panel(ui, &state, &mut cache, &mut scroll);
             });
@@ -458,14 +589,7 @@ mod tests {
         let mut cache = AvatarCache::new(None);
         let mut scroll = false;
         let mut height = 0.0;
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(400.0, 200.0),
-            )),
-            ..Default::default()
-        };
-        let _ = ctx.run(input, |ctx| {
+        let _ = ctx.run(viewport(400.0, 200.0), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 chat_panel(ui, &state, &mut cache, &mut scroll);
                 height = ui.min_rect().height();
@@ -487,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn chat_message_sequence_is_preserved() {
+    fn feed_sequence_is_preserved() {
         let mut state = SessionState::default();
         state.apply(SourceEvent::Chat {
             user: user(),
@@ -497,11 +621,18 @@ mod tests {
             user: user(),
             text: "b".to_owned(),
         });
-        let texts: Vec<_> = state.chat().iter().map(|m| m.text.clone()).collect();
+        let texts: Vec<_> = state
+            .feed()
+            .iter()
+            .filter_map(|item| match item {
+                FeedItem::Message(message) => Some(message.text.clone()),
+                FeedItem::Notice(_) => None,
+            })
+            .collect();
         assert_eq!(texts, vec!["a".to_owned(), "b".to_owned()]);
         assert_eq!(
-            state.chat().last().unwrap(),
-            &ChatMessage::new(1, user(), "b")
+            state.feed().last().unwrap(),
+            &FeedItem::Message(ChatMessage::new(1, user(), "b"))
         );
     }
 }

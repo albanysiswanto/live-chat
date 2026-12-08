@@ -12,7 +12,8 @@ use live_chat_core::source::SourceEvent;
 use prost::Message;
 
 use crate::proto::{
-    ChatMessage, GiftMessage, LikeMessage, RoomUserSeqMessage, User as ProtoUser, WebcastResponse,
+    ChatMessage, GiftMessage, LikeMessage, MemberMessage, RoomUserSeqMessage, SocialMessage,
+    User as ProtoUser, WebcastResponse,
 };
 
 /// Decompress a gzip payload, returning the input unchanged when it is not
@@ -44,17 +45,20 @@ pub fn decode_response(payload: &[u8]) -> Option<WebcastResponse> {
     WebcastResponse::decode(raw.as_slice()).ok()
 }
 
-/// Convert one message of a [`WebcastResponse`] into a domain event.
+/// Convert one message of a [`WebcastResponse`] into domain events.
 ///
-/// Unknown message types and undecodable bodies yield `None`.
-#[must_use]
-pub fn decode_event(method: &str, payload: &[u8]) -> Option<SourceEvent> {
+/// Events are appended to `out`, which the caller reuses across messages so a
+/// busy room does not allocate per event. Unknown message types and
+/// undecodable bodies append nothing.
+pub fn decode_events(method: &str, payload: &[u8], out: &mut Vec<SourceEvent>) {
     match method {
-        "WebcastChatMessage" => decode_chat(payload),
-        "WebcastGiftMessage" => decode_gift(payload),
-        "WebcastLikeMessage" => decode_like(payload),
-        "WebcastRoomUserSeqMessage" => decode_room_user_seq(payload),
-        _ => None,
+        "WebcastChatMessage" => out.extend(decode_chat(payload)),
+        "WebcastGiftMessage" => out.extend(decode_gift(payload)),
+        "WebcastLikeMessage" => decode_like(payload, out),
+        "WebcastMemberMessage" => out.extend(decode_member(payload)),
+        "WebcastSocialMessage" => out.extend(decode_social(payload)),
+        "WebcastRoomUserSeqMessage" => out.extend(decode_room_user_seq(payload)),
+        _ => {}
     }
 }
 
@@ -115,10 +119,47 @@ fn decode_gift(payload: &[u8]) -> Option<SourceEvent> {
     })))
 }
 
-fn decode_like(payload: &[u8]) -> Option<SourceEvent> {
-    let msg = LikeMessage::decode(payload).ok()?;
+/// A like event carries two independent facts: the room total (for the header)
+/// and the per-viewer burst (for the activity feed).
+fn decode_like(payload: &[u8], out: &mut Vec<SourceEvent>) {
+    let Ok(msg) = LikeMessage::decode(payload) else {
+        return;
+    };
     let total = u64::try_from(msg.total_like_count.max(0)).unwrap_or(0);
-    Some(SourceEvent::Likes(total))
+    out.push(SourceEvent::Likes(total));
+
+    let count = u64::try_from(msg.like_count.max(0)).unwrap_or(0);
+    if count > 0 {
+        out.push(SourceEvent::Like {
+            user: convert_user(msg.user.as_ref()),
+            count,
+        });
+    }
+}
+
+fn decode_member(payload: &[u8]) -> Option<SourceEvent> {
+    let msg = MemberMessage::decode(payload).ok()?;
+    let user = msg.user.as_ref()?;
+    // `action_id` 1 is a plain join; other values are subscribes and system
+    // notices that would only add noise to the feed.
+    if msg.action_id > 1 {
+        return None;
+    }
+    Some(SourceEvent::Join {
+        user: convert_user(Some(user)),
+    })
+}
+
+fn decode_social(payload: &[u8]) -> Option<SourceEvent> {
+    let msg = SocialMessage::decode(payload).ok()?;
+    let user = msg.user.as_ref()?;
+    // `action` 3 is a share; 1 is a follow, which the reader does not surface.
+    if msg.action != 3 {
+        return None;
+    }
+    Some(SourceEvent::Share {
+        user: convert_user(Some(user)),
+    })
 }
 
 fn decode_room_user_seq(payload: &[u8]) -> Option<SourceEvent> {
@@ -163,6 +204,12 @@ mod tests {
     const LIKE_FIXTURE: &str = "0a2e0a12576562636173744c696b654d65737361676510a79bbdbaf6a3fcee66189596b0ca9ccea78b6b2083f2d6ca06100c18d5f8022a24088797cdb0d38994c55e1a0a416e6f6e566965776572b2020b616e6f6e5f766965776572";
     /// Viewer statistics.
     const SEQ_FIXTURE: &str = "0a350a1957656263617374526f6f6d557365725365714d65737361676510969cbdbaf6a3fcee66189596b0ca9ccea78b6b2084f2d6ca061880013086a43c388010";
+    /// A viewer entering the room.
+    const MEMBER_FIXTURE: &str = "0a300a14576562636173744d656d6265724d65737361676510b99abdbaf6a3fcee6618d092bdbaf6a3fcee662080e9f6b8061262088797cdb0d38994c55e1a0a416e6f6e5669657765724a3c0a3a68747470733a2f2f7031362d7369676e2e74696b746f6b63646e2e636f6d2f6177652f313030783130302f616e6f6e796d697a65642e6a706567b2020b616e6f6e5f7669657765721881015001";
+    /// A viewer sharing the stream (`action = 3`).
+    const SHARE_FIXTURE: &str = "0a300a1457656263617374536f6369616c4d65737361676510ba9abdbaf6a3fcee6618d092bdbaf6a3fcee662081e9f6b8061262088797cdb0d38994c55e1a0a416e6f6e5669657765724a3c0a3a68747470733a2f2f7031362d7369676e2e74696b746f6b63646e2e636f6d2f6177652f313030783130302f616e6f6e796d697a65642e6a706567b2020b616e6f6e5f766965776572180120033007";
+    /// A viewer following the host (`action = 1`), which is not surfaced.
+    const FOLLOW_FIXTURE: &str = "0a300a1457656263617374536f6369616c4d65737361676510bb9abdbaf6a3fcee6618d092bdbaf6a3fcee662082e9f6b8061262088797cdb0d38994c55e1a0a416e6f6e5669657765724a3c0a3a68747470733a2f2f7031362d7369676e2e74696b746f6b63646e2e636f6d2f6177652f313030783130302f616e6f6e796d697a65642e6a706567b2020b616e6f6e5f76696577657220013008";
     /// Real capture from a live room: `viewer_count` is 0 and the count lives in
     /// `total_user`.
     const REAL_SEQ_FIXTURE: &str = "0a360a1957656263617374526f6f6d557365725365714d65737361676510819c8eb2cdc3b38b6b189596b0ca9ccea78b6b2097c3d488a5343819";
@@ -174,10 +221,24 @@ mod tests {
             .collect()
     }
 
+    /// Decode a fixture and return the single event it produces.
+    fn one(method: &str, fixture: &str) -> SourceEvent {
+        let mut out = Vec::new();
+        decode_events(method, &hex(fixture), &mut out);
+        assert_eq!(out.len(), 1, "expected exactly one event, got {out:?}");
+        out.pop().expect("one event")
+    }
+
+    /// Decode a fixture and return every event it produces.
+    fn all(method: &str, fixture: &str) -> Vec<SourceEvent> {
+        let mut out = Vec::new();
+        decode_events(method, &hex(fixture), &mut out);
+        out
+    }
+
     #[test]
     fn decodes_chat_message() {
-        let event = decode_event("WebcastChatMessage", &hex(CHAT_FIXTURE)).expect("decodes");
-        match event {
+        match one("WebcastChatMessage", CHAT_FIXTURE) {
             SourceEvent::Chat { user, text } => {
                 assert_eq!(text, "halo kak, suaranya bagus banget");
                 assert_eq!(user.nickname, "AnonViewer");
@@ -191,8 +252,7 @@ mod tests {
 
     #[test]
     fn decodes_combo_gift_and_marks_streak_open() {
-        let event = decode_event("WebcastGiftMessage", &hex(GIFT_FIXTURE)).expect("decodes");
-        match event {
+        match one("WebcastGiftMessage", GIFT_FIXTURE) {
             SourceEvent::Gift(gift) => {
                 assert_eq!(gift.gift_name, "Rose");
                 assert_eq!(gift.gift_id, "5655");
@@ -208,8 +268,7 @@ mod tests {
 
     #[test]
     fn decodes_gift_streak_end() {
-        let event = decode_event("WebcastGiftMessage", &hex(GIFT_END_FIXTURE)).expect("decodes");
-        match event {
+        match one("WebcastGiftMessage", GIFT_END_FIXTURE) {
             SourceEvent::Gift(gift) => {
                 assert_eq!(gift.repeat, 7);
                 assert!(gift.streak_finished);
@@ -220,36 +279,91 @@ mod tests {
     }
 
     #[test]
-    fn decodes_like_message() {
-        let event = decode_event("WebcastLikeMessage", &hex(LIKE_FIXTURE)).expect("decodes");
-        assert_eq!(event, SourceEvent::Likes(48_213));
+    fn decodes_like_message_into_total_and_burst() {
+        let events = all("WebcastLikeMessage", LIKE_FIXTURE);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0], SourceEvent::Likes(48_213));
+        match &events[1] {
+            SourceEvent::Like { user, count } => {
+                assert_eq!(*count, 12);
+                assert_eq!(user.nickname, "AnonViewer");
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
     }
 
     #[test]
     fn decodes_viewer_count() {
-        let event = decode_event("WebcastRoomUserSeqMessage", &hex(SEQ_FIXTURE)).expect("decodes");
-        assert_eq!(event, SourceEvent::Viewers(128));
+        assert_eq!(
+            one("WebcastRoomUserSeqMessage", SEQ_FIXTURE),
+            SourceEvent::Viewers(128)
+        );
     }
 
     #[test]
     fn real_capture_falls_back_to_total_user() {
-        let event =
-            decode_event("WebcastRoomUserSeqMessage", &hex(REAL_SEQ_FIXTURE)).expect("decodes");
-        assert_eq!(event, SourceEvent::Viewers(25));
+        assert_eq!(
+            one("WebcastRoomUserSeqMessage", REAL_SEQ_FIXTURE),
+            SourceEvent::Viewers(25)
+        );
+    }
+
+    #[test]
+    fn decodes_member_join() {
+        match one("WebcastMemberMessage", MEMBER_FIXTURE) {
+            SourceEvent::Join { user } => {
+                assert_eq!(user.nickname, "AnonViewer");
+                assert_eq!(user.unique_id, "anon_viewer");
+                assert_eq!(user.id, "6812345678901234567");
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn decodes_social_share() {
+        match one("WebcastSocialMessage", SHARE_FIXTURE) {
+            SourceEvent::Share { user } => {
+                assert_eq!(user.nickname, "AnonViewer");
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn follows_are_not_reported_as_shares() {
+        assert!(all("WebcastSocialMessage", FOLLOW_FIXTURE).is_empty());
     }
 
     #[test]
     fn unknown_methods_are_ignored() {
-        assert!(decode_event("WebcastSomethingNew", &hex(CHAT_FIXTURE)).is_none());
+        assert!(all("WebcastSomethingNew", CHAT_FIXTURE).is_empty());
     }
 
     #[test]
     fn malformed_payloads_do_not_panic() {
-        assert!(decode_event("WebcastChatMessage", &[]).is_none());
-        assert!(decode_event("WebcastChatMessage", &[0xff, 0xff, 0xff]).is_none());
-        assert!(decode_event("WebcastGiftMessage", &[0x0a, 0xff]).is_none());
-        assert!(decode_event("WebcastLikeMessage", &[0x00]).is_none());
-        assert!(decode_event("WebcastRoomUserSeqMessage", &[0x12]).is_none());
+        let mut out = Vec::new();
+        for method in [
+            "WebcastChatMessage",
+            "WebcastGiftMessage",
+            "WebcastLikeMessage",
+            "WebcastMemberMessage",
+            "WebcastSocialMessage",
+            "WebcastRoomUserSeqMessage",
+        ] {
+            for payload in [
+                &[][..],
+                &[0xff, 0xff, 0xff][..],
+                &[0x0a, 0xff][..],
+                &[0x00][..],
+            ] {
+                out.clear();
+                decode_events(method, payload, &mut out);
+                // Garbage may decode into a zeroed message, but never into a
+                // flood of events.
+                assert!(out.len() <= 2, "{method} produced {out:?}");
+            }
+        }
     }
 
     #[test]

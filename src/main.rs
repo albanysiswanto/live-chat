@@ -36,7 +36,8 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([config.window.width, config.window.height])
-            .with_min_inner_size([640.0, 420.0])
+            // No minimum size: the layout degrades gracefully all the way down
+            // to the smallest window the window manager allows.
             .with_title("Live Chat Reader")
             .with_transparent(true),
         // The reader draws flat 2D content: no depth, stencil or MSAA buffers
