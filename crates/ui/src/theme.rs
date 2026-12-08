@@ -63,6 +63,11 @@ pub fn apply(ctx: &egui::Context, base: &BaseStyles, ui: &UiConfig, opacity: f32
     for theme in [Theme::Dark, Theme::Light] {
         let mut style = base.style(theme).clone();
         scale(&mut style, ui.font_scale);
+        // Secondary text (diamond costs, notice verbs, hints) fades out on a
+        // light panel at egui's default alpha, so it gets a boost there only.
+        if !style.visuals.dark_mode {
+            style.visuals.weak_text_alpha = WEAK_TEXT_ALPHA_LIGHT;
+        }
 
         let fill = style.visuals.panel_fill;
         style.visuals.panel_fill =
@@ -80,16 +85,132 @@ fn scale(style: &mut Style, font_scale: f32) {
     style.spacing.button_padding = egui::vec2(8.0, 4.0) * font_scale;
 }
 
-/// Colour used for a user name, derived from the name so it stays stable.
-#[must_use]
-pub fn user_color(name: &str) -> Color32 {
+/// Accent used for gift repeats, notice counters and other highlights.
+pub const ACCENT: Color32 = Color32::from_rgb(0xf0, 0x9a, 0x2e);
+
+/// Opacity of secondary text on a light background.
+///
+/// egui ships `0.6`, which composites to roughly 3:1 against a near-white
+/// panel; `0.8` clears WCAG AA without losing the "secondary" feel.
+pub const WEAK_TEXT_ALPHA_LIGHT: f32 = 0.8;
+
+/// Minimum contrast ratio the theme aims for on body-sized coloured text.
+///
+/// WCAG AA asks for 4.5:1 at body size; every hue picked here is a decorative
+/// tint rather than a brand colour, so it can always be darkened or lightened
+/// until it clears that bar.
+pub const MIN_CONTRAST: f32 = 4.5;
+
+/// Hue derived from a user name, stable across sessions.
+fn hue_for(name: &str) -> f32 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in name.bytes() {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
-    let hue = (hash % 360) as f32 / 360.0;
-    egui::ecolor::Hsva::new(hue, 0.55, 0.95, 1.0).into()
+    (hash % 360) as f32 / 360.0
+}
+
+/// Colour used for a user name.
+///
+/// The same hue is used in both themes, but a pastel that reads on a dark panel
+/// is nearly invisible on a light one, so the brightness is chosen per theme:
+/// light text for dark mode, deep saturated text for light mode. The result is
+/// then pushed with [`legible`] as a guarantee rather than a hope, because the
+/// panel fill also depends on the configured window opacity.
+#[must_use]
+pub fn user_color(visuals: &egui::Visuals, name: &str) -> Color32 {
+    let hue = hue_for(name);
+    let color: Color32 = if visuals.dark_mode {
+        egui::ecolor::Hsva::new(hue, 0.55, 0.95, 1.0).into()
+    } else {
+        egui::ecolor::Hsva::new(hue, 0.80, 0.14, 1.0).into()
+    };
+    legible(color, visuals.panel_fill)
+}
+
+/// Accent colour that stays readable on the active theme.
+#[must_use]
+pub fn accent(visuals: &egui::Visuals) -> Color32 {
+    legible(ACCENT, visuals.panel_fill)
+}
+
+/// Text colour that reads on top of `background` (black or white).
+#[must_use]
+pub fn on_color(background: Color32) -> Color32 {
+    if relative_luminance(background) > 0.35 {
+        Color32::from_gray(0x11)
+    } else {
+        Color32::WHITE
+    }
+}
+
+/// WCAG relative luminance of an opaque colour.
+#[must_use]
+pub fn relative_luminance(color: Color32) -> f32 {
+    fn channel(value: u8) -> f32 {
+        let v = f32::from(value) / 255.0;
+        if v <= 0.040_45 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
+}
+
+/// WCAG contrast ratio between two colours, from `1.0` (identical) to `21.0`.
+#[must_use]
+pub fn contrast_ratio(a: Color32, b: Color32) -> f32 {
+    let (la, lb) = (relative_luminance(a), relative_luminance(b));
+    let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Darken or lighten `color` until it clears [`MIN_CONTRAST`] against `background`.
+///
+/// Moving away from the background keeps the hue instead of replacing it, so a
+/// palette can be defined once and still survive a theme swap.
+#[must_use]
+pub fn legible(color: Color32, background: Color32) -> Color32 {
+    legible_with(color, background, MIN_CONTRAST)
+}
+
+/// [`legible`] with an explicit contrast target.
+#[must_use]
+pub fn legible_with(color: Color32, background: Color32, target: f32) -> Color32 {
+    if contrast_ratio(color, background) >= target {
+        return color;
+    }
+    let away = if relative_luminance(background) > 0.35 {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    };
+    let mut best = color;
+    for step in 1..=20u8 {
+        let candidate = color.lerp_to_gamma(away, f32::from(step) / 20.0);
+        best = candidate;
+        if contrast_ratio(candidate, background) >= target {
+            break;
+        }
+    }
+    Color32::from_rgba_premultiplied(best.r(), best.g(), best.b(), color.a())
+}
+
+/// Composite a premultiplied `top` colour over an opaque `bottom` colour.
+#[must_use]
+pub fn over(top: Color32, bottom: Color32) -> Color32 {
+    let alpha = u32::from(top.a());
+    let mix = |t: u8, b: u8| {
+        let scaled = (u32::from(b) * (255 - alpha)) / 255;
+        (u32::from(t) + scaled).min(255) as u8
+    };
+    Color32::from_rgb(
+        mix(top.r(), bottom.r()),
+        mix(top.g(), bottom.g()),
+        mix(top.b(), bottom.b()),
+    )
 }
 
 /// Background of a raised card, derived from the panel fill.
@@ -128,8 +249,92 @@ mod tests {
 
     #[test]
     fn user_colour_is_stable_and_distinct() {
-        assert_eq!(user_color("alice"), user_color("alice"));
-        assert_ne!(user_color("alice"), user_color("bob"));
+        let light = egui::Visuals::light();
+        assert_eq!(user_color(&light, "alice"), user_color(&light, "alice"));
+        assert_ne!(user_color(&light, "alice"), user_color(&light, "bob"));
+    }
+
+    fn names() -> Vec<String> {
+        (0..256).map(|index| format!("viewer_{index}")).collect()
+    }
+
+    #[test]
+    fn every_user_colour_reads_on_both_themes() {
+        for visuals in [egui::Visuals::dark(), egui::Visuals::light()] {
+            for name in names() {
+                let ink = user_color(&visuals, &name);
+                let ratio = contrast_ratio(ink, visuals.panel_fill);
+                assert!(
+                    ratio >= MIN_CONTRAST,
+                    "{name} on {:?} is only {ratio:.2}",
+                    visuals.dark_mode
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn weak_text_reads_on_the_light_panel() {
+        let ctx = egui::Context::default();
+        let base = BaseStyles::capture(&ctx);
+        apply(&ctx, &base, &UiConfig::default(), 1.0);
+        let visuals = &ctx.style_of(Theme::Light).visuals;
+        let shown = over(visuals.weak_text_color(), visuals.panel_fill);
+        let ratio = contrast_ratio(shown, visuals.panel_fill);
+        assert!(ratio >= MIN_CONTRAST, "light weak text is only {ratio:.2}");
+    }
+
+    #[test]
+    fn the_accent_reads_on_both_themes() {
+        for visuals in [egui::Visuals::dark(), egui::Visuals::light()] {
+            let ratio = contrast_ratio(accent(&visuals), visuals.panel_fill);
+            assert!(ratio >= MIN_CONTRAST, "accent is only {ratio:.2}");
+        }
+        // The hue is kept rather than replaced by grey.
+        let warmed = accent(&egui::Visuals::light());
+        assert!(warmed.r() > warmed.b() + 40, "{warmed:?} lost its warmth");
+    }
+
+    #[test]
+    fn legible_only_moves_a_colour_that_needs_it() {
+        let panel = egui::Visuals::light().panel_fill;
+        let already = Color32::from_gray(0x40);
+        assert_eq!(legible(already, panel), already);
+
+        let pale = Color32::from_rgb(0xf9, 0xd0, 0xaf);
+        let fixed = legible(pale, panel);
+        assert!(contrast_ratio(fixed, panel) >= MIN_CONTRAST);
+        assert_eq!(fixed.a(), pale.a(), "the alpha must be preserved");
+    }
+
+    #[test]
+    fn on_color_flips_with_the_background() {
+        assert_eq!(on_color(Color32::from_gray(0xf8)), Color32::from_gray(0x11));
+        assert_eq!(on_color(Color32::from_gray(0x20)), Color32::WHITE);
+        for fill in [
+            Color32::from_gray(0xf8),
+            Color32::from_gray(0x20),
+            Color32::from_rgb(0x2e, 0xc4, 0x6b),
+            Color32::from_rgb(0x0d, 0x3b, 0x6e),
+        ] {
+            assert!(contrast_ratio(on_color(fill), fill) >= MIN_CONTRAST);
+        }
+    }
+
+    #[test]
+    fn over_composites_a_translucent_wash() {
+        let panel = Color32::from_gray(0xf8);
+        assert_eq!(over(panel, panel), panel);
+        let half = Color32::from_rgba_premultiplied(0x40, 0x20, 0x10, 128);
+        let blended = over(half, panel);
+        assert!(blended.r() <= 0x40 + 0x7c, "{blended:?}");
+        assert!(relative_luminance(blended) < relative_luminance(panel));
+    }
+
+    #[test]
+    fn contrast_ratio_matches_the_wcag_extremes() {
+        assert!((contrast_ratio(Color32::BLACK, Color32::WHITE) - 21.0).abs() < 0.01);
+        assert!((contrast_ratio(Color32::WHITE, Color32::WHITE) - 1.0).abs() < 0.01);
     }
 
     #[test]

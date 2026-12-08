@@ -85,8 +85,8 @@ egui.workspace = true
 [package.metadata.deb]
 name = "live-chat"
 # Debian revision: bump this (not the crate version) for packaging-only fixes,
-# so 0.2.0-2 replaces 0.2.0-1 on machines that already installed the package.
-revision = "2"
+# so 0.2.0-3 replaces 0.2.0-2 on machines that already installed the package.
+revision = "3"
 maintainer = "Albany Siswanto <albanysiswantoo@gmail.com>"
 copyright = "2026, Albany Siswanto"
 license-file = ["LICENSE-MIT", "0"]

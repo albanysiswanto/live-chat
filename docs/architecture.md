@@ -55,7 +55,7 @@ so a hand-edited or corrupted file can never produce an unusable window.
 | Module | Responsibility |
 |---|---|
 | `app` | `LiveChatApp` — header, settings window, `Arrangement`, autosave |
-| `theme` | `BaseStyles`, theme preference, font scaling, panel alpha, per-user colours |
+| `theme` | `BaseStyles`, theme preference, font scaling, panel alpha, per-user colours, the contrast guard (`legible`, `contrast_ratio`) |
 | `fonts` | The font stack: bundled Noto Emoji, optional system fallbacks, glyph coverage |
 | `glyphs` | Every glyph the UI draws, in one audited place |
 | `widgets` | `chat_panel`, `gifts_panel`, `stat_card`, `stat_chip`, `panel_header`, `text_field`, `status_pill` |

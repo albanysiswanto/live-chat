@@ -81,6 +81,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Light theme** — choosing *Light* used to keep the dark visuals, because the
   light style was rebuilt from the captured dark style. Both themes are now
   captured and scaled independently, so switching repaints correctly.
+- **Light theme contrast** — everything that *uses a colour* (usernames, avatar
+  circles, gift repeats, like counters, the status pill) was generated as a
+  pastel, which reads on a dark panel and vanishes on a light one: the
+  usernames measured a 1.1–1.8 contrast ratio against the panel, far below the
+  4.5:1 that WCAG AA asks for. Hues are now chosen per theme and every one of
+  them is pushed through a luminance guard, so a colour is only painted once it
+  clears 4.5:1 — 6:1 for the small status pill, whose antialiased strokes lose
+  about a fifth of their ink. Secondary text also gets a higher alpha on light
+  backgrounds, where egui's default faded out to roughly 3:1. Six tests assert
+  the ratios instead of eyeballing them.
 - **Window size** — the window could not be shrunk below 640 × 420 because of
   a hard `with_min_inner_size` clamp; it now resizes freely down to whatever
   the window manager allows.
@@ -94,12 +104,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Packaging
 
-- **Debian revision 2** — this build is published as `0.2.0-2`. The crate
+- **Debian revision 3** — this build is published as `0.2.0-3`. The crate
   version stays `0.2.0` because nothing in the public API changed, but the
   package revision moves so `apt` and `dpkg` treat it as a newer version than
-  the `0.2.0-1` that was already handed out.
+  the `0.2.0-2` that was already handed out.
 - `NotoEmoji-OFL.txt` is installed to `/usr/share/doc/live-chat/` to satisfy
   the SIL Open Font License.
+- The README now shows the same layout in both themes
+  (`docs/screenshot.png`, `docs/screenshot-light.png`).
 
 ## [0.1.0] - 2026-12-07
 

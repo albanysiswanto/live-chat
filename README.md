@@ -4,7 +4,12 @@ A small, native Linux desktop app that shows a TikTok LIVE stream in realtime:
 viewer stats, the live chat and the gift feed. You only type a **username** —
 there is no login, no cookie jar and no account of any kind.
 
-![Screenshot of the live chat reader](docs/screenshot.png)
+![Screenshot of the live chat reader in dark mode](docs/screenshot.png)
+
+<sub>Dark and light themes carry their own colour palettes — the same layout,
+readable on either background.</sub>
+
+![Screenshot of the live chat reader in light mode](docs/screenshot-light.png)
 
 > **Disclaimer** — TikTok has no public, official API for reading live events.
 > This app speaks the same private webcast protocol the web player uses. It is
@@ -52,7 +57,7 @@ x86_64.
 
 ```bash
 # Download the .deb for your architecture from the Releases page, then:
-sudo apt install ./live-chat_0.2.0-2_amd64.deb
+sudo apt install ./live-chat_0.2.0-3_amd64.deb
 live-chat
 ```
 
@@ -118,18 +123,18 @@ Your settings are never part of the package: they live in
 `~/.config/live-chat/config.toml`, so an update keeps the layout, theme,
 opacity and last username exactly as you left them.
 
-### `.deb` install (e.g. `0.2.0-1` → `0.2.0-2`)
+### `.deb` install (e.g. `0.2.0-2` → `0.2.0-3`)
 
 ```bash
 # What is installed right now?
 dpkg-query -W -f='${Version}\n' live-chat
 
 # Close the app, download the newer .deb, then let apt replace the old one:
-sudo apt install ./live-chat_0.2.0-2_amd64.deb
+sudo apt install ./live-chat_0.2.0-3_amd64.deb
 ```
 
 `apt install ./file.deb` treats a higher Debian revision as an upgrade, so
-`0.2.0-2` cleanly replaces `0.2.0-1` — no `remove` first, and no
+`0.2.0-3` cleanly replaces `0.2.0-2` — no `remove` first, and no
 `--reinstall`. Quit the app before updating: Linux will swap the file on disk
 under a running process, but that process keeps executing the old code until
 it is restarted.
@@ -137,7 +142,7 @@ it is restarted.
 If you would rather use `dpkg` directly:
 
 ```bash
-sudo dpkg -i ./live-chat_0.2.0-2_amd64.deb
+sudo dpkg -i ./live-chat_0.2.0-3_amd64.deb
 sudo apt --fix-broken install   # only if dpkg reported missing dependencies
 ```
 
@@ -145,10 +150,10 @@ Confirm both numbers:
 
 ```bash
 live-chat --version                          # live-chat 0.2.0
-dpkg-query -W -f='${Version}\n' live-chat   # 0.2.0-2
+dpkg-query -W -f='${Version}\n' live-chat   # 0.2.0-3
 ```
 
-`--version` reports the upstream version; the `-2` suffix is the packaging
+`--version` reports the upstream version; the `-3` suffix is the packaging
 revision and only shows up in the package manager.
 
 To go back to an earlier package, install its `.deb` the same way — `apt`

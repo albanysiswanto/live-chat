@@ -11,13 +11,12 @@ use live_chat_core::SessionState;
 
 use crate::avatar::AvatarCache;
 use crate::glyphs;
-use crate::theme::{avatar_font, card_fill, user_color};
+use crate::theme::{
+    accent, avatar_font, card_fill, legible, legible_with, on_color, over, user_color,
+};
 
 /// Edge length of a feed avatar in points.
 pub const AVATAR_SIZE: f32 = 28.0;
-
-/// Accent used for gift repeats and other highlights.
-pub const ACCENT: Color32 = Color32::from_rgb(0xf0, 0x9a, 0x2e);
 
 /// Horizontal gap between the avatar column and the text column.
 const GUTTER: f32 = 8.0;
@@ -48,8 +47,8 @@ pub fn avatar(ui: &mut Ui, cache: &mut AvatarCache, user: &User, size: f32) {
     }
 
     let name = user.display_name();
-    ui.painter()
-        .circle_filled(rect.center(), size * 0.5, user_color(name));
+    let fill = user_color(ui.visuals(), name);
+    ui.painter().circle_filled(rect.center(), size * 0.5, fill);
     let initial = name
         .chars()
         .next()
@@ -60,7 +59,7 @@ pub fn avatar(ui: &mut Ui, cache: &mut AvatarCache, user: &User, size: f32) {
         egui::Align2::CENTER_CENTER,
         initial,
         avatar_font(size),
-        Color32::WHITE,
+        on_color(fill),
     );
 }
 
@@ -230,12 +229,12 @@ fn notice_job(ui: &Ui, notice: &Notice) -> egui::text::LayoutJob {
 
     push(notice.kind.icon(), weak);
     push(" ", weak);
-    push(name, user_color(name));
+    push(name, user_color(ui.visuals(), name));
     push(" ", weak);
     push(notice.kind.verb(), weak);
     if let NoticeKind::Like { count } = notice.kind {
         push(&format!(" {} ", glyphs::TIMES), weak);
-        push(&format_count(count), ACCENT);
+        push(&format_count(count), accent(ui.visuals()));
     }
     job
 }
@@ -304,7 +303,7 @@ pub fn chat_panel(
                             RichText::new(message.user.display_name())
                                 .small()
                                 .strong()
-                                .color(user_color(message.user.display_name())),
+                                .color(user_color(ui.visuals(), message.user.display_name())),
                         );
                         ui.add(Label::new(&message.text).truncate())
                             .on_hover_text(&message.text);
@@ -364,7 +363,7 @@ pub fn gifts_panel(ui: &mut Ui, state: &SessionState, cache: &mut AvatarCache) {
                             RichText::new(line.user.display_name())
                                 .small()
                                 .strong()
-                                .color(user_color(line.user.display_name())),
+                                .color(user_color(ui.visuals(), line.user.display_name())),
                         )
                         .truncate(),
                     );
@@ -387,7 +386,7 @@ pub fn gifts_panel(ui: &mut Ui, state: &SessionState, cache: &mut AvatarCache) {
                             RichText::new(format!("{}{}", glyphs::TIMES, line.repeat))
                                 .small()
                                 .strong()
-                                .color(ACCENT),
+                                .color(accent(ui.visuals())),
                         );
                     }
                     ui.add(Label::new(RichText::new(&line.gift_name).small()).truncate());
@@ -411,14 +410,35 @@ pub fn format_count(value: u64) -> String {
 }
 
 /// Draw a coloured status pill.
+///
+/// The tint is a translucent wash of `colour`, which means the label has to be
+/// legible against that *washed* background and not just against the panel -
+/// otherwise a light theme turns the pill into pale text on pale blue.
 pub fn status_pill(ui: &mut Ui, text: &str, colour: Color32) {
+    let (fill, ink) = pill_colours(colour, ui.visuals().panel_fill);
     egui::Frame::new()
-        .fill(colour.gamma_multiply(0.22))
+        .fill(fill)
         .corner_radius(egui::CornerRadius::same(9))
         .inner_margin(egui::Margin::symmetric(9, 3))
         .show(ui, |ui| {
-            ui.label(RichText::new(text).color(colour).small().strong());
+            ui.label(RichText::new(text).color(ink).small().strong());
         });
+}
+
+/// Contrast the status pill label aims for.
+const PILL_CONTRAST: f32 = 6.0;
+
+/// Fill and label colour of a status pill.
+///
+/// The tint is a translucent wash, so the label has to be legible against the
+/// *painted* colour rather than against the panel behind it.
+#[must_use]
+fn pill_colours(colour: Color32, panel: Color32) -> (Color32, Color32) {
+    let tint = legible(colour, panel);
+    let fill = tint.gamma_multiply(0.22);
+    // The label is only 10 px, so antialiasing costs it a fifth of its ink:
+    // aim above the body-text bar to keep the *rendered* contrast comfortable.
+    (fill, legible_with(tint, over(fill, panel), PILL_CONTRAST))
 }
 
 /// Centred placeholder shown by an empty feed.
@@ -432,6 +452,7 @@ fn empty_hint(ui: &mut Ui, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::{contrast_ratio, MIN_CONTRAST};
     use live_chat_core::model::{ChatMessage, ConnectionState, GiftEvent};
     use live_chat_core::source::SourceEvent;
 
@@ -495,6 +516,25 @@ mod tests {
         assert_eq!(stat_columns(240.0), 2);
         assert_eq!(stat_columns(150.0), 1);
         assert_eq!(stat_columns(0.0), 1);
+    }
+
+    #[test]
+    fn status_pills_read_on_both_themes() {
+        let states = [
+            Color32::from_rgb(0x2e, 0xc4, 0x6b),
+            Color32::from_rgb(0x3b, 0x9d, 0xf0),
+            Color32::from_gray(0x88),
+            Color32::from_rgb(0xf0, 0x9a, 0x2e),
+            Color32::from_rgb(0xe0, 0x4f, 0x4f),
+        ];
+        for visuals in [egui::Visuals::dark(), egui::Visuals::light()] {
+            for colour in states {
+                let (fill, ink) = pill_colours(colour, visuals.panel_fill);
+                let painted = over(fill, visuals.panel_fill);
+                let ratio = contrast_ratio(ink, painted);
+                assert!(ratio >= MIN_CONTRAST, "{colour:?} label is {ratio:.2}");
+            }
+        }
     }
 
     #[test]
