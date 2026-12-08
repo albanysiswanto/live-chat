@@ -52,7 +52,7 @@ x86_64.
 
 ```bash
 # Download the .deb for your architecture from the Releases page, then:
-sudo apt install ./live-chat_0.2.0_amd64.deb
+sudo apt install ./live-chat_0.2.0-2_amd64.deb
 live-chat
 ```
 
@@ -109,6 +109,58 @@ WINIT_UNIX_BACKEND=x11 live-chat
 The opacity slider needs a compositor. Cinnamon, MATE (with compositing on),
 KDE and GNOME all provide one. Without a compositor the window simply stays
 opaque.
+
+---
+
+## Updating an installed copy
+
+Your settings are never part of the package: they live in
+`~/.config/live-chat/config.toml`, so an update keeps the layout, theme,
+opacity and last username exactly as you left them.
+
+### `.deb` install (e.g. `0.2.0-1` → `0.2.0-2`)
+
+```bash
+# What is installed right now?
+dpkg-query -W -f='${Version}\n' live-chat
+
+# Close the app, download the newer .deb, then let apt replace the old one:
+sudo apt install ./live-chat_0.2.0-2_amd64.deb
+```
+
+`apt install ./file.deb` treats a higher Debian revision as an upgrade, so
+`0.2.0-2` cleanly replaces `0.2.0-1` — no `remove` first, and no
+`--reinstall`. Quit the app before updating: Linux will swap the file on disk
+under a running process, but that process keeps executing the old code until
+it is restarted.
+
+If you would rather use `dpkg` directly:
+
+```bash
+sudo dpkg -i ./live-chat_0.2.0-2_amd64.deb
+sudo apt --fix-broken install   # only if dpkg reported missing dependencies
+```
+
+Confirm both numbers:
+
+```bash
+live-chat --version                          # live-chat 0.2.0
+dpkg-query -W -f='${Version}\n' live-chat   # 0.2.0-2
+```
+
+`--version` reports the upstream version; the `-2` suffix is the packaging
+revision and only shows up in the package manager.
+
+To go back to an earlier package, install its `.deb` the same way — `apt`
+asks for confirmation before downgrading, `dpkg -i` does it silently.
+
+### tarball or source build
+
+Overwrite the binary; nothing else changes:
+
+```bash
+sudo install -Dm755 live-chat /usr/local/bin/live-chat
+```
 
 ---
 
@@ -230,6 +282,11 @@ The UI is built to stay small and smooth on a modest laptop:
 * **Notices are one line** — a join/like/share notice is a single `LayoutJob`
   line, not a two-line chat row, and hiding the chat panel stops the feed from
   buffering at all.
+* **The emoji font costs no RAM** — the 867 KiB Noto Emoji is `include_bytes!`d
+  into the executable, so it is served from the binary's read-only pages
+  (page-cache backed, shared between processes) instead of being copied into
+  the heap. Only the glyphs that are actually used are rasterised into the font
+  atlas.
 
 See [`docs/architecture.md`](docs/architecture.md) and
 [`docs/protocol.md`](docs/protocol.md) for details.
@@ -285,3 +342,11 @@ Dual-licensed under either of
 at your option. Unless you explicitly state otherwise, any contribution
 intentionally submitted for inclusion in this project shall be dual-licensed as
 above, without any additional terms or conditions.
+
+### Third-party assets
+
+`crates/ui/assets/NotoEmoji-Regular.ttf` is a monochrome instance of
+[Noto Emoji](https://github.com/googlefonts/noto-emoji), Copyright 2013 Google
+LLC, distributed under the [SIL Open Font License 1.1](https://openfontlicense.org/).
+The licence text ships in the repository and in the `.deb` as
+`crates/ui/assets/NotoEmoji-OFL.txt` and `/usr/share/doc/live-chat/NotoEmoji-OFL.txt`.

@@ -104,6 +104,7 @@ impl LiveChatApp {
         config: AppConfig,
         factory: SourceFactory,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        crate::fonts::install(&cc.egui_ctx);
         let base_styles = BaseStyles::capture(&cc.egui_ctx);
         Self::build(config, factory, base_styles)
     }

@@ -12,6 +12,7 @@ pub mod app;
 pub mod avatar;
 pub mod connection;
 pub mod demo;
+pub mod fonts;
 pub mod glyphs;
 pub mod theme;
 pub mod widgets;

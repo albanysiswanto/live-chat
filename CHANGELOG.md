@@ -57,6 +57,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Emoji in chat** — egui bundles only a subset of Noto Emoji, so a comment
+  containing an emoji outside that subset (🍿, 🥺, 🪿, and many others) was
+  drawn as a blank square. The system emoji font cannot be used instead: on
+  Debian and Ubuntu it is `NotoColorEmoji.ttf`, a colour-bitmap font that the
+  rasteriser cannot read. A monochrome Noto Emoji (SIL OFL 1.1, 1662
+  code points) is now compiled into the binary, so emoji render identically on
+  every distribution without reading a font file at startup.
+- **Square avatars** — the initial-letter placeholder was a circle, but a
+  decoded profile picture was painted into the full square rect, so a row
+  visibly changed shape the moment the download finished. Pictures are now
+  masked to a circle when they are decoded.
+- **Decorative nicknames** — nicknames written with "fancy fonts"
+  (`𝓝𝓸𝓿𝓪`, `𝕹𝖔𝖛𝖆`) live in the Mathematical Alphanumeric Symbols block,
+  which the bundled text fonts do not cover at all. The math, DejaVu and Noto
+  Sans system fonts are now appended as fallbacks when they exist, taking that
+  block from 0 % to 97 % coverage.
 - **Missing glyphs** — the join notice used `→`, which only exists in the
   monospace font, so it rendered as an invisible tofu box; it is now `👋`. The
   `⤓ Latest` and `⇄ Swap` buttons had the same problem and are now `⬇` and
@@ -72,6 +88,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an `egui::Grid`.
 - Gift rows no longer collapse their columns to the content width, which left
   the diamond cost floating in the middle of the panel.
+- A test replays every string the demo emits and fails if any of them would be
+  drawn as the missing-glyph square, so an uncovered emoji cannot slip into a
+  release again.
+
+### Packaging
+
+- **Debian revision 2** — this build is published as `0.2.0-2`. The crate
+  version stays `0.2.0` because nothing in the public API changed, but the
+  package revision moves so `apt` and `dpkg` treat it as a newer version than
+  the `0.2.0-1` that was already handed out.
+- `NotoEmoji-OFL.txt` is installed to `/usr/share/doc/live-chat/` to satisfy
+  the SIL Open Font License.
 
 ## [0.1.0] - 2026-12-07
 

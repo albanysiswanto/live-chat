@@ -17,14 +17,14 @@ pub struct DemoSource;
 const CHAT: &[(&str, &str, &str)] = &[
     ("u1", "Rina", "halo semua 👋"),
     ("u2", "Budi", "keren banget suaranya kak ✨"),
-    ("u3", "Sinta", "dari mana nih viewers?"),
-    ("u4", "Agus", "semangat terus ya kak"),
-    ("u5", "Maya", "request lagu dong"),
-    ("u6", "Dimas", "baru mampir, mantap"),
-    ("u7", "Putri", "jangan lupa minum air ya"),
-    ("u8", "Eko", "giftnya banyak juga 😮"),
-    ("u9", "Lia", "aku dari Surabaya"),
-    ("u10", "Fajar", "suaranya jernih banget"),
+    ("u3", "Sinta", "dari mana nih viewers? 🌏"),
+    ("u4", "Agus", "semangat terus ya kak 💪🔥"),
+    ("u5", "Maya", "request lagu dong 🎶🎤"),
+    ("u6", "Dimas", "baru mampir, mantap 🚀"),
+    ("u7", "Putri", "jangan lupa minum air ya 🥤"),
+    ("u8", "Eko", "giftnya banyak juga 😮🍕"),
+    ("u9", "Lia", "aku dari Surabaya 🇮🇩"),
+    ("u10", "𝓝𝓸𝓿𝓪", "suaranya jernih banget 🎧"),
 ];
 
 const JOINERS: &[(&str, &str)] = &[
@@ -154,5 +154,89 @@ impl ChatSource for DemoSource {
 
             tokio::time::sleep(Duration::from_millis(700)).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Color32, Context, FontId, Rect};
+
+    /// A private-use code point that no font in the stack covers, so epaint
+    /// draws its replacement glyph (a white square) and we can find that square
+    /// in the atlas again.
+    const ABSENT: char = '\u{e000}';
+
+    /// Top-left and bottom-right corner of a glyph in the font atlas.
+    type Cell = ([u16; 2], [u16; 2]);
+
+    /// Atlas cell of every glyph the string lays out as.
+    fn atlas_cells(ctx: &Context, text: &str) -> Vec<(char, Cell)> {
+        ctx.fonts_mut(|fonts| {
+            let galley =
+                fonts.layout_no_wrap(text.to_owned(), FontId::proportional(14.0), Color32::WHITE);
+            galley
+                .rows
+                .iter()
+                .flat_map(|row| row.glyphs.iter())
+                .map(|glyph| (glyph.chr, (glyph.uv_rect.min, glyph.uv_rect.max)))
+                .collect()
+        })
+    }
+
+    /// Every string the demo replays must render as real glyphs.
+    ///
+    /// A character no font covers is drawn as epaint's replacement square, which
+    /// is the "komentar beremoji jadi kotak" that was reported. This walks all
+    /// the demo text so adding an uncovered emoji or nickname to the script
+    /// fails here rather than on a user's screen.
+    #[test]
+    fn the_demo_never_draws_a_tofu_box() {
+        let ctx = Context::default();
+        ctx.set_fonts(crate::fonts::definitions(crate::fonts::SYSTEM_FALLBACKS).0);
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(400.0, 300.0),
+                )),
+                ..Default::default()
+            },
+            |_| {},
+        );
+
+        let mut absent = [0u8; 4];
+        let replacement = atlas_cells(&ctx, ABSENT.encode_utf8(&mut absent))[0].1;
+        // The math font carries decorative nicknames, but it is an optional
+        // system fallback, so do not demand it where a distribution lacks it.
+        let math_font = std::path::Path::new(crate::fonts::SYSTEM_FALLBACKS[0]).is_file();
+
+        let mut samples: Vec<&str> = Vec::new();
+        for (_, nickname, text) in CHAT {
+            samples.push(nickname);
+            samples.push(text);
+        }
+        samples.extend(JOINERS.iter().map(|(_, nickname)| *nickname));
+        samples.extend(LIKERS.iter().map(|(_, nickname, _)| *nickname));
+        samples.extend(SHARERS.iter().map(|(_, nickname)| *nickname));
+        samples.extend(GIFTS.iter().map(|(_, gift, _)| *gift));
+
+        let mut boxes = Vec::new();
+        for sample in &samples {
+            for (chr, cell) in atlas_cells(&ctx, sample) {
+                if cell != replacement {
+                    continue;
+                }
+                if ('\u{1d400}'..='\u{1d7ff}').contains(&chr) && !math_font {
+                    continue;
+                }
+                boxes.push(format!("{chr} (U+{:04X}) in {sample:?}", chr as u32));
+            }
+        }
+
+        assert!(
+            boxes.is_empty(),
+            "the demo would draw these as boxes: {boxes:?}"
+        );
     }
 }

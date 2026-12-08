@@ -84,6 +84,9 @@ egui.workspace = true
 
 [package.metadata.deb]
 name = "live-chat"
+# Debian revision: bump this (not the crate version) for packaging-only fixes,
+# so 0.2.0-2 replaces 0.2.0-1 on machines that already installed the package.
+revision = "2"
 maintainer = "Albany Siswanto <albanysiswantoo@gmail.com>"
 copyright = "2026, Albany Siswanto"
 license-file = ["LICENSE-MIT", "0"]
@@ -100,6 +103,11 @@ assets = [
     ["CHANGELOG.md", "usr/share/doc/live-chat/CHANGELOG.md", "644"],
     ["LICENSE-MIT", "usr/share/doc/live-chat/copyright-MIT", "644"],
     ["LICENSE-APACHE", "usr/share/doc/live-chat/copyright-APACHE", "644"],
+    [
+        "crates/ui/assets/NotoEmoji-OFL.txt",
+        "usr/share/doc/live-chat/NotoEmoji-OFL.txt",
+        "644",
+    ],
     [
         "docs/live-chat.desktop",
         "usr/share/applications/live-chat.desktop",

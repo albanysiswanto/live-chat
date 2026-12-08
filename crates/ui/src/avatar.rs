@@ -307,11 +307,33 @@ fn decode(bytes: &[u8]) -> Option<ColorImage> {
         AVATAR_SIZE,
         image::imageops::FilterType::Triangle,
     );
-    let rgba = resized.to_rgba8();
+    let mut rgba = resized.to_rgba8();
+    round_corners(&mut rgba);
     Some(ColorImage::from_rgba_unmultiplied(
         [rgba.width() as usize, rgba.height() as usize],
         rgba.as_raw(),
     ))
+}
+
+/// Clip a decoded picture to a circle.
+///
+/// The placeholder is drawn as a disc, so leaving the real picture square makes
+/// a row flip from a round avatar to a hard-edged box the moment the download
+/// lands. Masking at decode time costs one pass over 48² pixels per picture —
+/// once, because the result is reused for as long as the texture lives — and
+/// gives anti-aliasing that a textured circle mesh cannot.
+fn round_corners(image: &mut image::RgbaImage) {
+    let half = AVATAR_SIZE as f32 * 0.5;
+    for (x, y, pixel) in image.enumerate_pixels_mut() {
+        let dx = x as f32 + 0.5 - half;
+        let dy = y as f32 + 0.5 - half;
+        let distance = (dx.mul_add(dx, dy * dy)).sqrt();
+        let coverage = (half - distance + 0.5).clamp(0.0, 1.0);
+        if coverage >= 1.0 {
+            continue;
+        }
+        pixel[3] = (f32::from(pixel[3]) * coverage).round() as u8;
+    }
 }
 
 fn digest(url: &str) -> String {
@@ -345,6 +367,38 @@ mod tests {
 
         let decoded = decode(&png).expect("decodes");
         assert_eq!(decoded.size, [AVATAR_SIZE as usize, AVATAR_SIZE as usize]);
+    }
+
+    /// A loaded picture must look like the round placeholder, not a box.
+    #[test]
+    fn decoded_pictures_are_round() {
+        let mut png = Vec::new();
+        let image = image::RgbaImage::from_pixel(64, 64, image::Rgba([200, 60, 60, 255]));
+        image::DynamicImage::ImageRgba8(image)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+
+        let decoded = decode(&png).expect("decodes");
+        let pixel = |x: usize, y: usize| decoded.pixels[y * decoded.size[0] + x];
+
+        assert_eq!(pixel(0, 0).a(), 0, "the top-left corner is still square");
+        assert_eq!(pixel(AVATAR_SIZE as usize - 1, 0).a(), 0);
+        assert_eq!(pixel(0, AVATAR_SIZE as usize - 1).a(), 0);
+        assert_eq!(
+            pixel(AVATAR_SIZE as usize / 2, AVATAR_SIZE as usize / 2).a(),
+            255,
+            "the centre must stay opaque"
+        );
+        // The rim is anti-aliased rather than hard, so some pixel between the
+        // centre and the corner is partially transparent.
+        let mut partial = false;
+        for x in 0..AVATAR_SIZE as usize / 2 {
+            let alpha = pixel(x, AVATAR_SIZE as usize / 2).a();
+            if alpha > 0 && alpha < 255 {
+                partial = true;
+            }
+        }
+        assert!(partial, "the circle edge has no anti-aliasing");
     }
 
     #[test]

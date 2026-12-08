@@ -56,6 +56,8 @@ so a hand-edited or corrupted file can never produce an unusable window.
 |---|---|
 | `app` | `LiveChatApp` — header, settings window, `Arrangement`, autosave |
 | `theme` | `BaseStyles`, theme preference, font scaling, panel alpha, per-user colours |
+| `fonts` | The font stack: bundled Noto Emoji, optional system fallbacks, glyph coverage |
+| `glyphs` | Every glyph the UI draws, in one audited place |
 | `widgets` | `chat_panel`, `gifts_panel`, `stat_card`, `stat_chip`, `panel_header`, `text_field`, `status_pill` |
 | `avatar` | `AvatarCache` — memory textures + disk cache + placeholders |
 | `connection` | `ConnectionController` — owns the Tokio runtime and the task |
@@ -114,6 +116,10 @@ so a network blip does not wipe the viewer count, likes or diamonds.
   behaviour without any custom state.
 * The window asks for no depth buffer, no stencil buffer and no multisampling,
   and the Tokio runtime uses 512 KiB thread stacks.
+* The emoji font is `include_bytes!`d, so it lives in the executable's
+  read-only pages: page-cache backed, shared between processes and free of
+  anonymous RSS. Only the glyphs that are actually drawn are rasterised into
+  the atlas, and the atlas grows on demand.
 
 ## Layout rules
 
