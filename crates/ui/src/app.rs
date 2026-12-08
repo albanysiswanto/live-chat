@@ -13,6 +13,7 @@ use live_chat_core::{normalize_username, NoticeFilter, SessionState};
 
 use crate::avatar::AvatarCache;
 use crate::connection::{ConnectionController, SourceFactory};
+use crate::glyphs;
 use crate::theme::{self, BaseStyles};
 use crate::widgets;
 
@@ -334,7 +335,7 @@ impl LiveChatApp {
 
     fn settings_button(&mut self, ui: &mut egui::Ui) {
         if ui
-            .button("⚙")
+            .button(glyphs::SETTINGS)
             .on_hover_text("Layout, theme and appearance")
             .clicked()
         {
@@ -347,7 +348,10 @@ impl LiveChatApp {
     /// `compact` drops the labels and keeps just the icons, which is what makes
     /// the toolbar fit on a single line in a very narrow window.
     fn panel_toggles(&mut self, ui: &mut egui::Ui, compact: bool) {
-        for (panel, icon) in [(PanelId::Chat, "💬"), (PanelId::Gifts, "🎁")] {
+        for (panel, icon) in [
+            (PanelId::Chat, glyphs::CHAT),
+            (PanelId::Gifts, glyphs::GIFTS),
+        ] {
             let visible = self.config.ui.layout.is_visible(panel);
             let hint = if visible {
                 format!("Hide the {} panel", panel.label().to_lowercase())
@@ -375,10 +379,22 @@ impl LiveChatApp {
         let stats = self.state.stats();
         let available = ui.available_width();
         let cards = [
-            ("👁", "Viewers", widgets::format_count(stats.viewers)),
-            ("📈", "Peak", widgets::format_count(stats.peak_viewers)),
-            ("❤", "Likes", widgets::format_count(stats.likes)),
-            ("💎", "Diamonds", widgets::format_count(stats.diamonds)),
+            (
+                glyphs::VIEWERS,
+                "Viewers",
+                widgets::format_count(stats.viewers),
+            ),
+            (
+                glyphs::PEAK,
+                "Peak",
+                widgets::format_count(stats.peak_viewers),
+            ),
+            (glyphs::LIKES, "Likes", widgets::format_count(stats.likes)),
+            (
+                glyphs::DIAMONDS,
+                "Diamonds",
+                widgets::format_count(stats.diamonds),
+            ),
         ];
 
         if widgets::use_compact_stats(available, window_height) {
@@ -462,7 +478,7 @@ impl LiveChatApp {
                                     self.config_dirty = true;
                                 }
                             }
-                            if ui.button("⇄ Swap").clicked() {
+                            if ui.button(format!("{} Swap", glyphs::SWAP)).clicked() {
                                 self.config.ui.layout.swap();
                                 self.config_dirty = true;
                             }

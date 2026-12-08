@@ -52,7 +52,7 @@ x86_64.
 
 ```bash
 # Download the .deb for your architecture from the Releases page, then:
-sudo apt install ./live-chat_0.1.0_amd64.deb
+sudo apt install ./live-chat_0.2.0_amd64.deb
 live-chat
 ```
 
@@ -65,7 +65,7 @@ sudo apt remove live-chat
 ### Option 2 — tarball
 
 ```bash
-tar -xzf live-chat-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+tar -xzf live-chat-0.2.0-x86_64-unknown-linux-gnu.tar.gz
 sudo install -Dm755 live-chat /usr/local/bin/live-chat
 live-chat
 ```
@@ -114,7 +114,8 @@ opaque.
 
 ## Usage
 
-1. Start the app: `live-chat`.
+1. Start the app: `live-chat`. Run `live-chat --help` for the flags, or
+   `live-chat --demo` to explore the UI with a scripted stream.
 2. Type the streamer's username (with or without `@`) and press **Connect** (or
    <kbd>Enter</kbd>).
 3. Watch the header for stats and the two panels for chat and gifts.

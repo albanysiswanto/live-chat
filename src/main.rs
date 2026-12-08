@@ -11,7 +11,68 @@ use live_chat_tiktok::TikTokSource;
 use live_chat_ui::{DemoSource, LiveChatApp, SourceFactory};
 use tracing_subscriber::EnvFilter;
 
+/// Text printed by `--help`.
+const USAGE: &str = "\
+live-chat \u{2014} a TikTok LIVE reader for Linux
+
+USAGE:
+    live-chat [OPTIONS]
+
+OPTIONS:
+    -h, --help       Print this help and exit
+    -V, --version    Print the version and exit
+        --demo       Replay a scripted stream instead of connecting to TikTok
+
+ENVIRONMENT:
+    LIVE_CHAT_LOG    tracing filter, e.g. `debug` or `live_chat_tiktok=trace`
+    XDG_CONFIG_HOME  overrides the config directory
+";
+
+/// What the command line asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cli {
+    /// Open the window.
+    Run {
+        /// Use the scripted demo source instead of TikTok.
+        demo: bool,
+    },
+    /// Print [`USAGE`] and exit.
+    Help,
+    /// Print the version and exit.
+    Version,
+}
+
+/// Parse the arguments after the program name.
+///
+/// Unknown flags are ignored so a desktop launcher that passes something odd
+/// still opens the window.
+fn parse_args(args: impl IntoIterator<Item = String>) -> Cli {
+    let mut demo = false;
+    for arg in args {
+        match arg.as_str() {
+            "-h" | "--help" => return Cli::Help,
+            "-V" | "--version" => return Cli::Version,
+            "--demo" => demo = true,
+            _ => {}
+        }
+    }
+    Cli::Run { demo }
+}
+
 fn main() -> eframe::Result<()> {
+    let cli = parse_args(std::env::args().skip(1));
+    match cli {
+        Cli::Help => {
+            print!("{USAGE}");
+            return Ok(());
+        }
+        Cli::Version => {
+            println!("live-chat {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        Cli::Run { .. } => {}
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_env("LIVE_CHAT_LOG").unwrap_or_else(|_| EnvFilter::new("info")),
@@ -25,7 +86,9 @@ fn main() -> eframe::Result<()> {
         Err(err) => tracing::warn!(error = %err, "no config directory"),
     }
 
-    let demo = std::env::args().any(|arg| arg == "--demo");
+    let Cli::Run { demo } = cli else {
+        unreachable!("help and version returned above");
+    };
     let factory: SourceFactory = if demo {
         tracing::info!("running with the scripted demo source");
         Arc::new(|| Box::new(DemoSource) as Box<dyn ChatSource>)
@@ -56,4 +119,36 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(app))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Cli {
+        parse_args(args.iter().map(|arg| (*arg).to_owned()))
+    }
+
+    #[test]
+    fn no_arguments_opens_the_window() {
+        assert_eq!(parse(&[]), Cli::Run { demo: false });
+    }
+
+    #[test]
+    fn demo_flag_is_recognised() {
+        assert_eq!(parse(&["--demo"]), Cli::Run { demo: true });
+    }
+
+    #[test]
+    fn help_and_version_win_over_demo() {
+        assert_eq!(parse(&["--demo", "--help"]), Cli::Help);
+        assert_eq!(parse(&["-h"]), Cli::Help);
+        assert_eq!(parse(&["--demo", "-V"]), Cli::Version);
+        assert_eq!(parse(&["--version"]), Cli::Version);
+    }
+
+    #[test]
+    fn unknown_flags_are_ignored() {
+        assert_eq!(parse(&["--nonsense", "--demo"]), Cli::Run { demo: true });
+    }
 }

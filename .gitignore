@@ -3,3 +3,4 @@
 *.pdb
 *.profraw
 lcov.info
+/dist

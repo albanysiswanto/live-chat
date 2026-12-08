@@ -10,6 +10,7 @@ use live_chat_core::model::{FeedItem, Notice, NoticeKind, User};
 use live_chat_core::SessionState;
 
 use crate::avatar::AvatarCache;
+use crate::glyphs;
 use crate::theme::{avatar_font, card_fill, user_color};
 
 /// Edge length of a feed avatar in points.
@@ -233,7 +234,7 @@ fn notice_job(ui: &Ui, notice: &Notice) -> egui::text::LayoutJob {
     push(" ", weak);
     push(notice.kind.verb(), weak);
     if let NoticeKind::Like { count } = notice.kind {
-        push(" ×", weak);
+        push(&format!(" {} ", glyphs::TIMES), weak);
         push(&format_count(count), ACCENT);
     }
     job
@@ -250,7 +251,12 @@ pub fn chat_panel(
     scroll_to_bottom: &mut bool,
 ) {
     let feed = state.feed();
-    if panel_header(ui, "Chat", feed.len(), Some("⤓ Latest")) {
+    if panel_header(
+        ui,
+        "Chat",
+        feed.len(),
+        Some(&format!("{} Latest", glyphs::LATEST)),
+    ) {
         *scroll_to_bottom = true;
     }
 
@@ -371,14 +377,14 @@ pub fn gifts_panel(ui: &mut Ui, state: &SessionState, cache: &mut AvatarCache) {
                 at_rect(ui, info_rect, Layout::right_to_left(Align::Center), |ui| {
                     if line.diamond_cost > 0 {
                         ui.label(
-                            RichText::new(format!("💎 {}", line.diamonds()))
+                            RichText::new(format!("{} {}", glyphs::DIAMONDS, line.diamonds()))
                                 .small()
                                 .weak(),
                         );
                     }
                     if line.repeat > 1 {
                         ui.label(
-                            RichText::new(format!("×{}", line.repeat))
+                            RichText::new(format!("{}{}", glyphs::TIMES, line.repeat))
                                 .small()
                                 .strong()
                                 .color(ACCENT),

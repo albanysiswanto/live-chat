@@ -122,12 +122,17 @@ impl NoticeKind {
     }
 
     /// Glyph shown before the verb in the activity feed.
+    ///
+    /// These must exist in egui's proportional font family
+    /// (Ubuntu-Light → NotoEmoji → emoji-icon-font); a glyph outside all three
+    /// renders as an invisible tofu box. `live-chat-ui` has a test that proves
+    /// every icon here is covered.
     #[must_use]
     pub fn icon(&self) -> &'static str {
         match self {
-            Self::Join => "→",
+            Self::Join => "👋",
             Self::Like { .. } => "❤",
-            Self::Share => "↗",
+            Self::Share => "🔗",
         }
     }
 
@@ -350,9 +355,9 @@ mod tests {
         assert_eq!(NoticeKind::Like { count: 3 }.verb(), "liked");
         assert!(NoticeKind::Like { count: 3 }.is_like());
         assert!(!NoticeKind::Join.is_like());
-        assert_eq!(NoticeKind::Join.icon(), "→");
+        assert_eq!(NoticeKind::Join.icon(), "👋");
         assert_eq!(NoticeKind::Like { count: 1 }.icon(), "❤");
-        assert_eq!(NoticeKind::Share.icon(), "↗");
+        assert_eq!(NoticeKind::Share.icon(), "🔗");
     }
 
     #[test]

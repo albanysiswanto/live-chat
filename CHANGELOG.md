@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-08
 
 ### Added
 
@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chat and gift panels, so the reader can watch only chat or only gifts.
   Hiding the chat panel also stops the feed from buffering, which is the
   cheapest way to read gifts only: no message strings are retained at all.
+- **Command line** — `--help`/`-h` and `--version`/`-V` now work, so a
+  packaged binary can be identified without opening a window.
 - **Responsive layout** — the window has no minimum size any more. The toolbar
   wraps, the stat cards drop from four columns to two and then to one, and
   below that they collapse into a single row of inline chips. When the window
@@ -55,6 +57,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Missing glyphs** — the join notice used `→`, which only exists in the
+  monospace font, so it rendered as an invisible tofu box; it is now `👋`. The
+  `⤓ Latest` and `⇄ Swap` buttons had the same problem and are now `⬇` and
+  `↔`. All UI glyphs live in `crates/ui/src/glyphs.rs` and a test proves each
+  one has a real bitmap instead of the shared missing-glyph cell.
 - **Light theme** — choosing *Light* used to keep the dark visuals, because the
   light style was rebuilt from the captured dark style. Both themes are now
   captured and scaled independently, so switching repaints correctly.
@@ -116,5 +123,6 @@ First public release. Everything below is new.
 - Reading only: the app cannot send chat.
 - The TikTok webcast protocol is unofficial and may break without notice.
 
-[Unreleased]: https://github.com/albanysiswanto/live-chat/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/albanysiswanto/live-chat/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/albanysiswanto/live-chat/releases/tag/v0.2.0
 [0.1.0]: https://github.com/albanysiswanto/live-chat/releases/tag/v0.1.0
