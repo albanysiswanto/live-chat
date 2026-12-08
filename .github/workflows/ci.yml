@@ -94,6 +94,11 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: ubuntu:22.04
+    # Container jobs default to `sh`, where `set -o pipefail` is a syntax
+    # error. Every step here is written for bash.
+    defaults:
+      run:
+        shell: bash
     env:
       GLIBC_FLOOR: "2.35"
     steps:
