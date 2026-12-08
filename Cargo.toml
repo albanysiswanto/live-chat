@@ -28,7 +28,7 @@ eframe = { version = "0.33", default-features = false, features = [
     "wayland",
     "x11",
 ] }
-egui = "0.33"
+egui = "0.38"
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 http = "1"
