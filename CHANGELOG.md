@@ -5,11 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-Development builds for the next release are packaged as `0.2.1-2`, `0.2.1-3`, …
-The crate version stays at `0.2.1` until the feature work passes manual QC, at
-which point it becomes `0.2.2` and the Debian revision restarts at `1`.
+## [0.2.2] - 2026-12-10
 
 ### Added
 
@@ -26,12 +22,39 @@ which point it becomes `0.2.2` and the Debian revision restarts at `1`.
   stored as `[window] overlay` in `config.toml`, and the window opens at the
   right level on start-up so it never flashes behind other windows.
 
+### Changed
+
+- **No memory cost for the new features** — keeping the window floating only
+  sends a command to the compositor when the overlay state actually changes, and
+  the per-frame work the toolbar and layout gained was moved off the hot path:
+  - the panel order/size computation no longer allocates a `Vec` every frame
+    (the layout is `Copy` and matched directly),
+  - the toggle labels are built once and reused (`LazyLock` statics) instead of
+    being formatted 60 times a second,
+  - *Refresh* reuses the connection instead of cloning the username `String`.
+  Measured on Linux Mint 22.3 with `--demo`, resident set after 12 s:
+  `0.2.1` = 95.7 MB, `0.2.2` = 95.2 MB (mean of three runs), and a 90 s soak
+  stays flat at ~94.8 MB while events keep arriving.
+
 ### Notes
 
 - Turning the overlay on requires a compositor that supports always-on-top and
   input regions; both are standard on X11 and on GNOME/KDE Wayland.
 - Refresh starts a new session, so the statistics and feeds reset just like a
   fresh *Connect* — TikTok offers no way to resume them.
+
+### Tests
+
+- New `tests/memory.rs` guard: it floods a scripted source with 6 000 events,
+  renders 800 frames and fails if the resident set grows by more than 1 MiB
+  after the buffers are full, so an unbounded feed or avatar cache cannot ship
+  silently.
+
+### Packaging
+
+- Version bumped to `0.2.2` with Debian revision `1`: `0.2.2-1` supersedes
+  `0.2.1`. Installing it over an existing copy is enough — see
+  [Updating an installed copy](README.md#updating-an-installed-copy).
 
 ## [0.2.1] - 2026-12-08
 

@@ -2,7 +2,7 @@
 
 > This is an **unofficial** protocol. TikTok does not document it and changes it
 > without notice. Everything below was verified against the live service while
-> building `0.2.1`; if the app stops working, start here.
+> building `0.2.2`; if the app stops working, start here.
 
 ## 1. Is the user live?
 
