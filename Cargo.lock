@@ -1504,7 +1504,7 @@ name = "live-chat-tiktok"
 version = "0.2.2"
 dependencies = [
  "async-trait",
- "base64 0.22.1",
+ "base64 0.23.1",
  "flate2",
  "futures-util",
  "http",
