@@ -95,6 +95,19 @@ impl ConnectionController {
         self.username = Some(username.to_owned());
     }
 
+    /// Restart the adapter for the username that is already connected.
+    ///
+    /// Returns `false` when nothing was connected. The username is moved out
+    /// and handed straight back to [`Self::connect`], so a refresh does not
+    /// allocate a copy of it.
+    pub fn reconnect(&mut self, ctx: &egui::Context) -> bool {
+        let Some(username) = self.username.take() else {
+            return false;
+        };
+        self.connect(ctx, &username);
+        true
+    }
+
     /// Stop the running connection, if any.
     pub fn disconnect(&mut self) {
         for task in self.tasks.drain(..) {

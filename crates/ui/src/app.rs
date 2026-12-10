@@ -1,5 +1,6 @@
 //! The eframe application: header, settings and the two feed panels.
 
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use egui::{Align, Color32, Layout, RichText};
@@ -34,6 +35,15 @@ const COMPACT_TOOLBAR_WIDTH: f32 = 560.0;
 
 /// Below this width the brand is dropped so the controls keep their room.
 const BRAND_MIN_WIDTH: f32 = 420.0;
+
+/// Wide-toolbar labels for the two panel toggles, formatted once.
+///
+/// The toolbar is redrawn every frame, so building these with `format!` each
+/// time would allocate for text that never changes.
+static CHAT_TOGGLE: LazyLock<String> = LazyLock::new(|| format!("{} Chat", glyphs::CHAT));
+static GIFTS_TOGGLE: LazyLock<String> = LazyLock::new(|| format!("{} Gifts", glyphs::GIFTS));
+/// Wide-toolbar label for the overlay toggle.
+static OVERLAY_TOGGLE: LazyLock<String> = LazyLock::new(|| format!("{} Overlay", glyphs::OVERLAY));
 
 /// The overlay settings currently applied to the viewport.
 ///
@@ -218,10 +228,10 @@ impl LiveChatApp {
     ///
     /// When nothing is connected yet this falls back to a normal connect.
     pub fn refresh(&mut self, ctx: &egui::Context) {
-        if let Some(username) = self.controller.username().map(str::to_owned) {
+        if self.controller.is_connected() {
             self.state
                 .apply(SourceEvent::Connection(ConnectionState::Connecting));
-            self.controller.connect(ctx, &username);
+            self.controller.reconnect(ctx);
         } else if !self.username_input.trim().is_empty() {
             self.connect(ctx);
         }
@@ -404,9 +414,9 @@ impl LiveChatApp {
             "Overlay: float above other windows and let clicks through"
         };
         let text = if compact {
-            glyphs::OVERLAY.to_owned()
+            glyphs::OVERLAY
         } else {
-            format!("{} Overlay", glyphs::OVERLAY)
+            &*OVERLAY_TOGGLE
         };
         if ui.selectable_label(on, text).on_hover_text(hint).clicked() {
             self.config.window.overlay = !on;
@@ -429,21 +439,25 @@ impl LiveChatApp {
     /// `compact` drops the labels and keeps just the icons, which is what makes
     /// the toolbar fit on a single line in a very narrow window.
     fn panel_toggles(&mut self, ui: &mut egui::Ui, compact: bool) {
-        for (panel, icon) in [
-            (PanelId::Chat, glyphs::CHAT),
-            (PanelId::Gifts, glyphs::GIFTS),
+        for (panel, icon, wide, show_hint, hide_hint) in [
+            (
+                PanelId::Chat,
+                glyphs::CHAT,
+                &*CHAT_TOGGLE,
+                "Show the chat panel",
+                "Hide the chat panel",
+            ),
+            (
+                PanelId::Gifts,
+                glyphs::GIFTS,
+                &*GIFTS_TOGGLE,
+                "Show the gift panel",
+                "Hide the gift panel",
+            ),
         ] {
             let visible = self.config.ui.layout.is_visible(panel);
-            let hint = if visible {
-                format!("Hide the {} panel", panel.label().to_lowercase())
-            } else {
-                format!("Show the {} panel", panel.label().to_lowercase())
-            };
-            let text = if compact {
-                (*icon).to_owned()
-            } else {
-                format!("{icon} {}", panel.label())
-            };
+            let hint = if visible { hide_hint } else { show_hint };
+            let text = if compact { icon } else { wide };
             if ui
                 .selectable_label(visible, text)
                 .on_hover_text(hint)
@@ -667,15 +681,15 @@ impl LiveChatApp {
     }
 
     fn panels(&mut self, ctx: &egui::Context) {
-        let layout = self.config.ui.layout.clone();
-        let visible: Vec<PanelId> = [layout.first(), layout.second()]
-            .into_iter()
-            .filter(|panel| layout.is_visible(*panel))
-            .collect();
+        // `LayoutConfig` is `Copy`, so this is a register-sized read: no clone
+        // and no `Vec` for the visible panels, every frame.
+        let layout = self.config.ui.layout;
         let frame = Self::panel_frame(ctx);
+        let first = layout.first();
+        let second = layout.second();
 
-        match visible.as_slice() {
-            [] => {
+        match (layout.is_visible(first), layout.is_visible(second)) {
+            (false, false) => {
                 egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
                     ui.centered_and_justified(|ui| {
                         ui.label(
@@ -684,14 +698,17 @@ impl LiveChatApp {
                     });
                 });
             }
-            [only] => {
-                let only = *only;
+            (true, false) => {
                 egui::CentralPanel::default()
                     .frame(frame)
-                    .show(ctx, |ui| self.draw_panel(ui, only));
+                    .show(ctx, |ui| self.draw_panel(ui, first));
             }
-            [first, second] => {
-                let (first, second) = (*first, *second);
+            (false, true) => {
+                egui::CentralPanel::default()
+                    .frame(frame)
+                    .show(ctx, |ui| self.draw_panel(ui, second));
+            }
+            (true, true) => {
                 let rect = ctx.available_rect();
                 let ratio = layout.split_ratio;
                 match arrangement(layout.mode, rect.width(), rect.height()) {
@@ -732,7 +749,6 @@ impl LiveChatApp {
                     }
                 }
             }
-            _ => {}
         }
     }
 

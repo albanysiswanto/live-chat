@@ -117,7 +117,10 @@ impl PanelId {
 }
 
 /// Panel arrangement, visibility and split.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+///
+/// `Copy` because the UI reads it on every frame: it is a handful of small
+/// values, so a copy is cheaper than a borrow dance.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LayoutConfig {
     /// Horizontal or vertical arrangement.
