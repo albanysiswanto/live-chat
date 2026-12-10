@@ -283,6 +283,9 @@ pub struct WindowConfig {
     pub opacity: f32,
     /// Restore the last window size on startup.
     pub remember_size: bool,
+    /// Keep the window above every other window and let the pointer pass
+    /// through it unless it has focus.
+    pub overlay: bool,
 }
 
 impl Default for WindowConfig {
@@ -292,6 +295,7 @@ impl Default for WindowConfig {
             height: 720.0,
             opacity: 1.0,
             remember_size: true,
+            overlay: false,
         }
     }
 }
@@ -503,5 +507,26 @@ mod tests {
         config.sanitize();
         assert_eq!(config.window.width, MAX_WINDOW_WIDTH);
         assert_eq!(config.window.height, MAX_WINDOW_HEIGHT);
+    }
+
+    #[test]
+    fn overlay_is_off_by_default_and_round_trips() {
+        assert!(!AppConfig::default().window.overlay);
+
+        let mut config = AppConfig::default();
+        config.window.overlay = true;
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(text.contains("overlay = true"));
+
+        let parsed: AppConfig = toml::from_str(&text).unwrap();
+        assert!(parsed.window.overlay);
+    }
+
+    #[test]
+    fn a_config_without_the_overlay_key_still_loads() {
+        // Files written by 0.2.1 and earlier have no `overlay` key at all.
+        let config: AppConfig = toml::from_str("[window]\nwidth = 800.0\nopacity = 0.6\n").unwrap();
+        assert_eq!(config.window.width, 800.0);
+        assert!(!config.window.overlay);
     }
 }

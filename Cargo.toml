@@ -85,8 +85,8 @@ egui.workspace = true
 [package.metadata.deb]
 name = "live-chat"
 # Debian revision: bump this (not the crate version) for packaging-only fixes.
-# It restarts at 1 for each new upstream version, so 0.2.1-1 supersedes 0.2.0-3.
-revision = "1"
+# It restarts at 1 for each new upstream version, so 0.2.1-2 supersedes 0.2.1-1.
+revision = "2"
 maintainer = "Albany Siswanto <albanysiswantoo@gmail.com>"
 copyright = "2026, Albany Siswanto"
 license-file = ["LICENSE-MIT", "0"]

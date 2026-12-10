@@ -35,6 +35,26 @@ const COMPACT_TOOLBAR_WIDTH: f32 = 560.0;
 /// Below this width the brand is dropped so the controls keep their room.
 const BRAND_MIN_WIDTH: f32 = 420.0;
 
+/// The overlay settings currently applied to the viewport.
+///
+/// Viewport commands are only sent when this changes, so a steady frame costs
+/// nothing more than a comparison of two booleans.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct OverlayState {
+    /// The window is pinned above every other window.
+    floating: bool,
+    /// Clicks fall through to whatever is below the window.
+    passthrough: bool,
+}
+
+/// Click-through is wanted exactly while the overlay is on and unfocused.
+///
+/// Focus is what makes the window usable: `Alt+Tab` brings it back, and the
+/// next frame turns click-through off again.
+fn passthrough(overlay: bool, focused: bool) -> bool {
+    overlay && !focused
+}
+
 /// How the two visible panels are arranged for the current window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Arrangement {
@@ -79,6 +99,7 @@ pub struct LiveChatApp {
     last_save: Instant,
     pending_auto_connect: bool,
     last_connection: ConnectionState,
+    applied_overlay: Option<OverlayState>,
     config_path: Option<std::path::PathBuf>,
 }
 
@@ -137,6 +158,7 @@ impl LiveChatApp {
             last_save: Instant::now(),
             pending_auto_connect,
             last_connection: ConnectionState::Idle,
+            applied_overlay: None,
             config_path: None,
         })
     }
@@ -183,6 +205,25 @@ impl LiveChatApp {
                         err.to_string(),
                     )));
             }
+        }
+    }
+
+    /// Re-check the live status right now.
+    ///
+    /// A connection attempt is the only way to learn whether a streamer is live,
+    /// so this restarts the adapter for the same username and reports
+    /// `Connecting` immediately instead of waiting for the next frame. Like any
+    /// new connection it starts a fresh session, so the statistics and feeds
+    /// reset — because the platform gives no way to resume them.
+    ///
+    /// When nothing is connected yet this falls back to a normal connect.
+    pub fn refresh(&mut self, ctx: &egui::Context) {
+        if let Some(username) = self.controller.username().map(str::to_owned) {
+            self.state
+                .apply(SourceEvent::Connection(ConnectionState::Connecting));
+            self.controller.connect(ctx, &username);
+        } else if !self.username_input.trim().is_empty() {
+            self.connect(ctx);
         }
     }
 
@@ -275,12 +316,14 @@ impl LiveChatApp {
                 if ui.button("Disconnect").clicked() {
                     self.disconnect();
                 }
+                self.refresh_button(ui);
             } else if ui.button("Connect").clicked() || submitted {
                 self.connect(ui.ctx());
             }
 
             ui.add_space(6.0);
             self.panel_toggles(ui, false);
+            self.overlay_toggle(ui, false);
 
             let (text, colour) = self.status();
             if ui.available_width() > 200.0 {
@@ -308,15 +351,17 @@ impl LiveChatApp {
                 ui.add_space(8.0);
             }
             self.panel_toggles(ui, true);
+            self.overlay_toggle(ui, true);
             ui.add_space(4.0);
             widgets::status_pill(ui, &text, colour);
             self.settings_button(ui);
         });
 
         ui.horizontal_wrapped(|ui| {
-            // Shrink the field so it and the button share one line.
+            // Shrink the field so it and the buttons share one line.
             let button = if self.controller.is_connected() {
-                96.0
+                // "Disconnect" plus the icon-only refresh button.
+                132.0
             } else {
                 78.0
             };
@@ -328,10 +373,45 @@ impl LiveChatApp {
                 if ui.button("Disconnect").clicked() {
                     self.disconnect();
                 }
+                self.refresh_button(ui);
             } else if ui.button("Connect").clicked() || submitted {
                 self.connect(ui.ctx());
             }
         });
+    }
+
+    /// Icon-only re-check of the live status.
+    fn refresh_button(&mut self, ui: &mut egui::Ui) {
+        if ui
+            .button(glyphs::REFRESH)
+            .on_hover_text("Check the live status again now")
+            .clicked()
+        {
+            self.refresh(ui.ctx());
+        }
+    }
+
+    /// One-click overlay switch, kept beside the panel toggles.
+    ///
+    /// Like the panel toggles it drops its label in the compact toolbar, which
+    /// is what keeps a narrow window on one row.
+    fn overlay_toggle(&mut self, ui: &mut egui::Ui, compact: bool) {
+        let on = self.config.window.overlay;
+        let hint = if on {
+            "Overlay on: floating above other windows and letting clicks through. \
+             Alt+Tab to interact again"
+        } else {
+            "Overlay: float above other windows and let clicks through"
+        };
+        let text = if compact {
+            glyphs::OVERLAY.to_owned()
+        } else {
+            format!("{} Overlay", glyphs::OVERLAY)
+        };
+        if ui.selectable_label(on, text).on_hover_text(hint).clicked() {
+            self.config.window.overlay = !on;
+            self.config_dirty = true;
+        }
     }
 
     fn settings_button(&mut self, ui: &mut egui::Ui) {
@@ -530,6 +610,24 @@ impl LiveChatApp {
                         }
                         ui.end_row();
 
+                        ui.label("Overlay");
+                        ui.horizontal(|ui| {
+                            let mut overlay = self.config.window.overlay;
+                            if ui
+                                .checkbox(&mut overlay, "Float on top")
+                                .on_hover_text(
+                                    "Stays visible over other windows and lets mouse clicks \
+                                     pass through to them while it is unfocused. Alt+Tab \
+                                     brings it back to the front for typing and clicking.",
+                                )
+                                .changed()
+                            {
+                                self.config.window.overlay = overlay;
+                                self.config_dirty = true;
+                            }
+                        });
+                        ui.end_row();
+
                         ui.label("Split");
                         if ui
                             .add(
@@ -638,6 +736,35 @@ impl LiveChatApp {
         }
     }
 
+    /// Keep the window's stacking order and hit-testing in step with the
+    /// overlay setting and the current focus.
+    ///
+    /// Commands are only emitted when the desired state changes, because
+    /// `set_cursor_hittest` is a round trip to the display server.
+    fn sync_overlay(&mut self, ctx: &egui::Context) {
+        let focused = ctx.input(|i| i.focused);
+        let wanted = OverlayState {
+            floating: self.config.window.overlay,
+            passthrough: passthrough(self.config.window.overlay, focused),
+        };
+        if self.applied_overlay == Some(wanted) {
+            return;
+        }
+        self.applied_overlay = Some(wanted);
+        tracing::debug!(
+            floating = wanted.floating,
+            passthrough = wanted.passthrough,
+            "applying overlay state"
+        );
+        let level = if wanted.floating {
+            egui::WindowLevel::AlwaysOnTop
+        } else {
+            egui::WindowLevel::Normal
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
+        ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(wanted.passthrough));
+    }
+
     fn remember_ratio(&mut self, measured: f32, previous: f32) {
         if !measured.is_finite() {
             return;
@@ -668,6 +795,7 @@ impl LiveChatApp {
         }
 
         self.sync_filters();
+        self.sync_overlay(ctx);
         self.controller.drain_into(&mut self.state);
         self.avatars.poll(ctx);
 
@@ -1085,5 +1213,130 @@ mod tests {
         app.config.ui.layout.set_visible(PanelId::Chat, !before);
         run_frames(&mut app, &ctx, 1);
         assert_eq!(app.config().ui.layout.is_visible(PanelId::Chat), !before);
+    }
+
+    #[test]
+    fn passthrough_needs_both_the_overlay_and_a_lost_focus() {
+        assert!(!passthrough(false, true));
+        assert!(!passthrough(false, false));
+        assert!(!passthrough(true, true));
+        assert!(passthrough(true, false));
+    }
+
+    fn viewport_commands(
+        app: &mut LiveChatApp,
+        ctx: &egui::Context,
+        focused: bool,
+    ) -> Vec<egui::ViewportCommand> {
+        let mut input = viewport(1280.0, 800.0);
+        input.focused = focused;
+        let output = ctx.run(input, |ctx| app.frame(ctx));
+        output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map(|viewport| viewport.commands.clone())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn the_overlay_floats_and_lets_clicks_through() {
+        let mut app = app(Vec::new());
+        let ctx = egui::Context::default();
+        app.config.window.overlay = true;
+
+        let commands = viewport_commands(&mut app, &ctx, false);
+        assert!(commands.contains(&egui::ViewportCommand::WindowLevel(
+            egui::WindowLevel::AlwaysOnTop
+        )));
+        assert!(commands.contains(&egui::ViewportCommand::MousePassthrough(true)));
+
+        // Gaining focus (Alt+Tab) must hand the mouse back to the window.
+        let commands = viewport_commands(&mut app, &ctx, true);
+        assert!(commands.contains(&egui::ViewportCommand::MousePassthrough(false)));
+
+        // The commands are sent once: a quiet frame emits neither.
+        let quiet = viewport_commands(&mut app, &ctx, true);
+        assert!(!quiet
+            .iter()
+            .any(|cmd| matches!(cmd, egui::ViewportCommand::MousePassthrough(_))));
+    }
+
+    #[test]
+    fn turning_the_overlay_off_restores_a_normal_window() {
+        let mut app = app(Vec::new());
+        let ctx = egui::Context::default();
+        app.config.window.overlay = true;
+        assert!(viewport_commands(&mut app, &ctx, false)
+            .contains(&egui::ViewportCommand::MousePassthrough(true)));
+
+        app.config.window.overlay = false;
+        let commands = viewport_commands(&mut app, &ctx, false);
+        assert!(commands.contains(&egui::ViewportCommand::WindowLevel(
+            egui::WindowLevel::Normal
+        )));
+        assert!(commands.contains(&egui::ViewportCommand::MousePassthrough(false)));
+    }
+
+    fn wait_for<F: Fn(&LiveChatApp) -> bool>(app: &mut LiveChatApp, ctx: &egui::Context, done: F) {
+        for _ in 0..100 {
+            run_frames(app, ctx, 1);
+            if done(app) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the expected state never arrived");
+    }
+
+    fn live_app() -> (LiveChatApp, egui::Context) {
+        let mut app = app(vec![
+            SourceEvent::Connection(ConnectionState::Live),
+            SourceEvent::Likes(42),
+        ]);
+        let ctx = egui::Context::default();
+        app.username_input = "someone".to_owned();
+        app.connect(&ctx);
+        wait_for(&mut app, &ctx, |app| {
+            app.state().stats().likes == 42 && app.is_connected()
+        });
+        (app, ctx)
+    }
+
+    #[test]
+    fn refresh_restarts_the_same_connection() {
+        let (mut app, ctx) = live_app();
+        app.username_input = "@SomeoneElse".to_owned();
+
+        app.refresh(&ctx);
+
+        // The running username wins over a half-edited input field.
+        assert_eq!(app.controller.username(), Some("someone"));
+        assert_eq!(app.config().chat.last_username.as_deref(), Some("someone"));
+        assert!(app.is_connected());
+        // A new attempt is a new session, exactly like pressing Connect.
+        assert_eq!(app.state().stats().likes, 0);
+        wait_for(&mut app, &ctx, |app| {
+            app.state().stats().likes == 42 && app.is_connected()
+        });
+    }
+
+    #[test]
+    fn refresh_without_a_connection_connects_the_input() {
+        let mut app = app(Vec::new());
+        let ctx = egui::Context::default();
+        app.refresh(&ctx);
+        assert!(!app.is_connected());
+
+        app.username_input = " @SomeOne ".to_owned();
+        app.refresh(&ctx);
+        assert_eq!(app.username_input, "someone");
+        assert!(app.is_connected());
+    }
+
+    #[test]
+    fn refresh_reports_connecting_immediately() {
+        let (mut app, ctx) = live_app();
+        app.refresh(&ctx);
+        assert_eq!(app.state().connection(), &ConnectionState::Connecting);
     }
 }

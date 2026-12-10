@@ -102,6 +102,13 @@ fn main() -> eframe::Result<()> {
             // No minimum size: the layout degrades gracefully all the way down
             // to the smallest window the window manager allows.
             .with_title("Live Chat Reader")
+            // Start at the right level so an overlay session does not flash
+            // behind other windows for one frame.
+            .with_window_level(if config.window.overlay {
+                egui::WindowLevel::AlwaysOnTop
+            } else {
+                egui::WindowLevel::Normal
+            })
             .with_transparent(true),
         // The reader draws flat 2D content: no depth, stencil or MSAA buffers
         // are needed, and skipping them keeps the GPU footprint minimal.

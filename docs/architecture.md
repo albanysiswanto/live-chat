@@ -54,7 +54,7 @@ so a hand-edited or corrupted file can never produce an unusable window.
 
 | Module | Responsibility |
 |---|---|
-| `app` | `LiveChatApp` — header, settings window, `Arrangement`, autosave |
+| `app` | `LiveChatApp` — header, settings window, `Arrangement`, overlay sync, autosave |
 | `theme` | `BaseStyles`, theme preference, font scaling, panel alpha, per-user colours, the contrast guard (`legible`, `contrast_ratio`) |
 | `fonts` | The font stack: bundled Noto Emoji, optional system fallbacks, glyph coverage |
 | `glyphs` | Every glyph the UI draws, in one audited place |
@@ -160,6 +160,34 @@ that is unit-tested without a GPU:
 `arrangement_falls_back_when_the_window_is_narrow`,
 `arrangement_shows_one_panel_when_nothing_fits` and
 `renders_across_a_range_of_window_sizes`.
+
+## Overlay mode
+
+The overlay reuses two existing egui viewport commands instead of touching the
+window handle directly (eframe exposes no `winit` window, and `main.rs` forbids
+unsafe code):
+
+| Command | `egui-winit` effect |
+|---|---|
+| `ViewportCommand::WindowLevel(AlwaysOnTop \| Normal)` | `winit` window level, applied by the window manager |
+| `ViewportCommand::MousePassthrough(bool)` | `window.set_cursor_hittest(!passthrough)` — an empty X11 input shape / Wayland input region |
+
+The state machine is a pure function,
+
+```rust
+fn passthrough(overlay: bool, focused: bool) -> bool { overlay && !focused }
+```
+
+so the window swallows clicks exactly while the overlay is on *and* the window
+is not focused. `ctx.input(|i| i.focused)` is updated from `WindowEvent::Focused`,
+which also schedules a repaint, so `Alt+Tab` turns click-through off within one
+frame and focusing anything else turns it back on. The applied state is cached in
+`OverlayState` so the two commands are only sent when they change — hit-testing
+round-trips to the display server otherwise.
+
+X11 restores the full input shape on resize, so the overlay can still be resized
+while it is click-through. On a compositor that refuses either operation `winit`
+logs a warning and the window keeps normal behaviour; nothing panics.
 
 ## Error handling
 

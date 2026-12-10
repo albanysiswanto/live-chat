@@ -18,6 +18,11 @@ pub const LATEST: &str = "⬇";
 /// Swap the two panels.
 pub const SWAP: &str = "↔";
 
+/// Re-check the live status immediately.
+pub const REFRESH: &str = "🔄";
+/// Float the reader above other windows.
+pub const OVERLAY: &str = "📌";
+
 /// Chat panel toggle.
 pub const CHAT: &str = "💬";
 /// Gift panel toggle.
@@ -39,7 +44,8 @@ pub const TIMES: &str = "×";
 
 /// Every glyph above, so the font audit cannot miss one.
 pub const ALL: &[&str] = &[
-    JOIN, LIKE, SHARE, LATEST, SWAP, CHAT, GIFTS, SETTINGS, VIEWERS, PEAK, LIKES, DIAMONDS, TIMES,
+    JOIN, LIKE, SHARE, LATEST, SWAP, REFRESH, OVERLAY, CHAT, GIFTS, SETTINGS, VIEWERS, PEAK, LIKES,
+    DIAMONDS, TIMES,
 ];
 
 #[cfg(test)]

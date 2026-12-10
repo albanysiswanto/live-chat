@@ -5,6 +5,34 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Development builds for the next release are packaged as `0.2.1-2`, `0.2.1-3`, …
+The crate version stays at `0.2.1` until the feature work passes manual QC, at
+which point it becomes `0.2.2` and the Debian revision restarts at `1`.
+
+### Added
+
+- **Refresh button** — next to *Disconnect*, the ⟳ button restarts the
+  connection for the current username so the status (`live`, `offline`,
+  `reconnecting`, `error`) is checked again on demand instead of waiting for the
+  next backoff tick. Pressing it while disconnected connects the name in the
+  field.
+- **Overlay mode** — the 📌 toggle (toolbar and *Settings → Overlay*) keeps the
+  reader above every other window and lets the mouse pass straight through it
+  while it is unfocused, so a single-monitor setup can watch chat over a game
+  without the window swallowing clicks. `Alt+Tab` brings it back to the front
+  and clicks work again; switching away returns it to floating. The setting is
+  stored as `[window] overlay` in `config.toml`, and the window opens at the
+  right level on start-up so it never flashes behind other windows.
+
+### Notes
+
+- Turning the overlay on requires a compositor that supports always-on-top and
+  input regions; both are standard on X11 and on GNOME/KDE Wayland.
+- Refresh starts a new session, so the statistics and feeds reset just like a
+  fresh *Connect* — TikTok offers no way to resume them.
+
 ## [0.2.1] - 2026-12-08
 
 ### Fixed

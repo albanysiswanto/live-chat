@@ -32,6 +32,8 @@ readable on either background.</sub>
 | **Gifts** | Avatar, username, gift name, repeat (combo) count and diamond cost. A gift streak is merged into one row and updated in place. |
 | **Layouts** | Horizontal (chat │ gifts) or vertical (chat over gifts). Panels can be hidden, swapped and resized. |
 | **Chat-only / gifts-only** | One-click 💬 and 🎁 toggles in the toolbar. Hiding the chat panel also stops buffering messages, so gifts-only mode uses less memory. |
+| **Refresh** | The ⟳ button restarts the connection immediately, so the status is re-checked on demand instead of waiting for the next backoff tick. |
+| **Overlay** | The 📌 toggle floats the reader above every other window and lets mouse clicks pass through to the app underneath while it is unfocused — watch chat over a game on a single monitor. `Alt+Tab` brings it back for clicking and typing. |
 | **Responsive** | No minimum window size. The toolbar wraps, the stat cards go 4 → 2 → 1 columns and then collapse into inline chips, and a window too small to split shows a single full-width panel. |
 | **Themes** | Light, dark, or follow the system. Font size and window opacity are adjustable. |
 | **Persistent settings** | Everything is stored in `~/.config/live-chat/config.toml` and restored on startup. |
@@ -186,8 +188,10 @@ sudo install -Dm755 live-chat /usr/local/bin/live-chat
 3. Watch the header for stats and the two panels for chat and gifts.
 4. Use the **💬** and **🎁** buttons in the toolbar to show only chat or only
    gifts.
-5. Open **⚙** to change the layout, theme, font size, opacity, panel
-   visibility, the notice filters and the split ratio. Changes are saved
+5. Press **⟳** to re-check the status straight away (the status pill shows
+   *Connecting* until the answer arrives).
+6. Open **⚙** to change the layout, theme, font size, opacity, the overlay,
+   panel visibility, the notice filters and the split ratio. Changes are saved
    automatically.
 
 The window can be resized down to whatever the window manager allows; the
@@ -196,6 +200,26 @@ layout adapts instead of clipping.
 If the streamer is not live the status shows **Offline** and the app keeps
 polling with backoff, so it starts showing data by itself once the stream
 begins.
+
+### Overlay mode
+
+This is an overlay for your own desktop, not an OBS browser source: the window
+stays on top of whatever you are doing, and it ignores the mouse so the game
+underneath keeps receiving every click.
+
+1. Turn it on with the **📌** toolbar button or **⚙ → Overlay → Float on top**.
+2. The reader now floats above other windows. Clicking on it does nothing —
+   the click goes to the window below. Lower the opacity in **⚙** so you can
+   read chat over your game.
+3. To interact with the reader again, switch to it with <kbd>Alt</kbd>+<kbd>Tab</kbd>:
+   for as long as it has focus, clicks and scrolling work normally.
+4. As soon as you focus another window it goes back to floating and
+   click-through on its own. The setting survives a restart.
+
+Both parts need a compositor that supports always-on-top windows and input
+regions, which X11 and GNOME/KDE Wayland do. On a bare (non-composited)
+session the window may keep receiving clicks; turn the overlay off in that
+case.
 
 ### Configuration
 
@@ -225,6 +249,7 @@ width = 1100.0
 height = 720.0
 opacity = 1.0              # 0.3 .. 1.0
 remember_size = true
+overlay = false            # float above other windows, clicks pass through
 
 [chat]
 last_username = "someone"
@@ -255,6 +280,7 @@ LIVE_CHAT_LOG=debug live-chat
 | **`Depends: libc6 (>= 2.43) but 2.39-... is to be installed`** | You have the withdrawn `0.2.0-3` package. Delete it and install `0.2.1-1` instead; see [Updating an installed copy](#updating-an-installed-copy). |
 | **`failed to find a renderer` / blank window** | Install Mesa GL: `sudo apt install libgl1-mesa-dri`. |
 | **Window is not transparent** | Your desktop needs a compositor; see the Wayland notes above. |
+| **Overlay still catches clicks, or is not on top** | The compositor does not honour always-on-top or input regions. Turn the overlay off, or use a compositing window manager. |
 | **Everything is huge / tiny** | Adjust the font size in **⚙**, or set `WINIT_X11_SCALE_FACTOR=1`. |
 | **Protocol broke after a TikTok update** | The adapter is isolated in `crates/tiktok`; open an issue with the `LIVE_CHAT_LOG=debug` output. |
 
