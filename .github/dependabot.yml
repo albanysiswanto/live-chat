@@ -25,6 +25,17 @@ updates:
         update-types: ["version-update:semver-minor"]
       - dependency-name: "epaint"
         update-types: ["version-update:semver-minor"]
+      # winit's Android backend is tightly coupled to android-activity and the
+      # NativeActivity glue; minor bumps need a matching cargo-apk2/NDK check
+      # and are done deliberately rather than by Dependabot.
+      - dependency-name: "winit"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "android-activity"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "android_logger"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "ndk"
+        update-types: ["version-update:semver-minor"]
     groups:
       cargo-minor-patch:
         patterns: ["*"]
