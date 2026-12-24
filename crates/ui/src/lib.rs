@@ -14,6 +14,7 @@ pub mod connection;
 pub mod demo;
 pub mod fonts;
 pub mod glyphs;
+pub(crate) mod keyboard;
 pub mod theme;
 pub mod widgets;
 

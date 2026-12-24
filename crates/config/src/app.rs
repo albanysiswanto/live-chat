@@ -283,11 +283,16 @@ pub struct WindowConfig {
     /// Initial height in logical pixels.
     pub height: f32,
     /// Background opacity, `1.0` being fully opaque.
+    ///
+    /// Desktop-only: the Android build always renders at full opacity.
     pub opacity: f32,
     /// Restore the last window size on startup.
     pub remember_size: bool,
     /// Keep the window above every other window and let the pointer pass
     /// through it unless it has focus.
+    ///
+    /// Desktop-only: the Android build ignores this flag and hides the
+    /// overlay controls, because Android has no click-through window mode.
     pub overlay: bool,
 }
 

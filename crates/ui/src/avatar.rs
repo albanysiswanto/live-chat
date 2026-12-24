@@ -10,8 +10,9 @@
 //!   instead of one client and one thread per picture.
 //!
 //! Decoded pictures are uploaded as egui textures; the raw bytes are also
-//! written to `~/.cache/live-chat/avatars` so a restart does not re-download
-//! everything.
+//! written to `~/.cache/live-chat/avatars` (or an explicit directory, which is
+//! what Android passes from its private storage) so a restart does not
+//! re-download everything.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -95,7 +96,7 @@ fn client() -> Option<&'static reqwest::blocking::Client> {
     CLIENT
         .get_or_init(|| {
             reqwest::blocking::Client::builder()
-                .user_agent("Mozilla/5.0 (X11; Linux x86_64) live-chat/0.1")
+                .user_agent(concat!("Mozilla/5.0 live-chat/", env!("CARGO_PKG_VERSION")))
                 .timeout(std::time::Duration::from_secs(10))
                 .pool_max_idle_per_host(2)
                 .build()

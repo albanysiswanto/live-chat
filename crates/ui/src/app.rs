@@ -15,6 +15,7 @@ use live_chat_core::{normalize_username, NoticeFilter, SessionState};
 use crate::avatar::AvatarCache;
 use crate::connection::{ConnectionController, SourceFactory};
 use crate::glyphs;
+use crate::keyboard;
 use crate::theme::{self, BaseStyles};
 use crate::widgets;
 
@@ -65,6 +66,19 @@ fn passthrough(overlay: bool, focused: bool) -> bool {
     overlay && !focused
 }
 
+/// Whether the platform supports the floating overlay and window opacity.
+///
+/// Android has no always-on-top/click-through window mode and its surface is
+/// always opaque, so those controls are hidden there. The desktop build keeps
+/// both features unchanged.
+const DESKTOP_WINDOW_FEATURES: bool = !cfg!(target_os = "android");
+
+/// Whether username entry uses the built-in touch keyboard.
+///
+/// Android's winit backend does not expose soft-keyboard text events, so the
+/// phone build shows an in-app keyboard instead of an `egui::TextEdit`.
+const TOUCH_KEYBOARD: bool = cfg!(target_os = "android");
+
 /// How the two visible panels are arranged for the current window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Arrangement {
@@ -102,6 +116,7 @@ pub struct LiveChatApp {
     avatars: AvatarCache,
     base_styles: BaseStyles,
     username_input: String,
+    keyboard_open: bool,
     show_settings: bool,
     scroll_to_bottom: bool,
     style_dirty: bool,
@@ -160,6 +175,7 @@ impl LiveChatApp {
             controller,
             avatars: AvatarCache::default(),
             base_styles,
+            keyboard_open: TOUCH_KEYBOARD && username_input.is_empty() && !pending_auto_connect,
             username_input,
             show_settings: false,
             scroll_to_bottom: false,
@@ -175,10 +191,20 @@ impl LiveChatApp {
 
     /// Override where the configuration is written.
     ///
-    /// `None` (the default) means `~/.config/live-chat/config.toml`. Tests use
-    /// this to avoid touching the real file.
+    /// `None` (the default) means `~/.config/live-chat/config.toml`. Android
+    /// passes its private storage path, and tests use this to avoid touching
+    /// the real file.
     pub fn set_config_path(&mut self, path: Option<std::path::PathBuf>) {
         self.config_path = path;
+    }
+
+    /// Override where profile pictures are cached on disk.
+    ///
+    /// `None` disables the disk layer (the default constructor already uses
+    /// `~/.cache/live-chat/avatars` on desktop). Android passes its private app
+    /// cache directory because XDG paths do not exist there.
+    pub fn set_cache_dir(&mut self, dir: Option<std::path::PathBuf>) {
+        self.avatars = AvatarCache::new(dir);
     }
 
     /// Current configuration, for tests and for the host application.
@@ -204,6 +230,7 @@ impl LiveChatApp {
         match normalize_username(&self.username_input) {
             Ok(username) => {
                 self.username_input.clone_from(&username);
+                self.keyboard_open = false;
                 self.state.reset_session();
                 self.controller.connect(ctx, &username);
                 self.config.chat.last_username = Some(username);
@@ -312,6 +339,32 @@ impl LiveChatApp {
             });
     }
 
+    /// Username input: a text field on desktop, a tap-to-open touch field on Android.
+    ///
+    /// Returns `true` when Enter was pressed inside the desktop field.
+    fn username_field(&mut self, ui: &mut egui::Ui, width: f32) -> bool {
+        if TOUCH_KEYBOARD {
+            let clicked = {
+                let label = if self.username_input.is_empty() {
+                    RichText::new("username").weak()
+                } else {
+                    RichText::new(self.username_input.as_str())
+                };
+                let height = ui.spacing().interact_size.y.max(28.0);
+                ui.add_sized([width, height], egui::Button::new(label))
+                    .on_hover_text("Tap to type the TikTok username")
+                    .clicked()
+            };
+            if clicked {
+                self.keyboard_open = !self.keyboard_open;
+            }
+            false
+        } else {
+            let edit = widgets::text_field(ui, &mut self.username_input, "username", width);
+            edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+        }
+    }
+
     /// One wrapping row: brand, field, connect, toggles, status and settings.
     fn wide_toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
@@ -319,8 +372,7 @@ impl LiveChatApp {
             ui.add_space(14.0);
             ui.label(RichText::new("TikTok user").small().weak());
 
-            let edit = widgets::text_field(ui, &mut self.username_input, "username", 180.0);
-            let submitted = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let submitted = self.username_field(ui, 180.0);
 
             if self.controller.is_connected() {
                 if ui.button("Disconnect").clicked() {
@@ -376,8 +428,7 @@ impl LiveChatApp {
                 78.0
             };
             let field_width = (available - button - 12.0).clamp(70.0, 180.0);
-            let edit = widgets::text_field(ui, &mut self.username_input, "username", field_width);
-            let submitted = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let submitted = self.username_field(ui, field_width);
 
             if self.controller.is_connected() {
                 if ui.button("Disconnect").clicked() {
@@ -406,6 +457,9 @@ impl LiveChatApp {
     /// Like the panel toggles it drops its label in the compact toolbar, which
     /// is what keeps a narrow window on one row.
     fn overlay_toggle(&mut self, ui: &mut egui::Ui, compact: bool) {
+        if !DESKTOP_WINDOW_FEATURES {
+            return;
+        }
         let on = self.config.window.overlay;
         let hint = if on {
             "Overlay on: floating above other windows and letting clicks through. \
@@ -519,11 +573,15 @@ impl LiveChatApp {
             return;
         }
         let mut open = self.show_settings;
+        let width = (ctx.available_rect().width() - 24.0).clamp(180.0, 340.0);
+        let height = (ctx.available_rect().height() - 32.0).max(120.0);
         egui::Window::new("Settings")
             .open(&mut open)
             .resizable(false)
             .collapsible(false)
-            .default_width(340.0)
+            .vscroll(true)
+            .default_width(width)
+            .max_height(height)
             .show(ctx, |ui| {
                 egui::Grid::new("settings-grid")
                     .num_columns(2)
@@ -608,39 +666,41 @@ impl LiveChatApp {
                         }
                         ui.end_row();
 
-                        ui.label("Opacity");
-                        if ui
-                            .add(
-                                egui::Slider::new(
-                                    &mut self.config.window.opacity,
-                                    MIN_OPACITY..=MAX_OPACITY,
-                                )
-                                .fixed_decimals(2),
-                            )
-                            .changed()
-                        {
-                            self.style_dirty = true;
-                            self.config_dirty = true;
-                        }
-                        ui.end_row();
-
-                        ui.label("Overlay");
-                        ui.horizontal(|ui| {
-                            let mut overlay = self.config.window.overlay;
+                        if DESKTOP_WINDOW_FEATURES {
+                            ui.label("Opacity");
                             if ui
-                                .checkbox(&mut overlay, "Float on top")
-                                .on_hover_text(
-                                    "Stays visible over other windows and lets mouse clicks \
-                                     pass through to them while it is unfocused. Alt+Tab \
-                                     brings it back to the front for typing and clicking.",
+                                .add(
+                                    egui::Slider::new(
+                                        &mut self.config.window.opacity,
+                                        MIN_OPACITY..=MAX_OPACITY,
+                                    )
+                                    .fixed_decimals(2),
                                 )
                                 .changed()
                             {
-                                self.config.window.overlay = overlay;
+                                self.style_dirty = true;
                                 self.config_dirty = true;
                             }
-                        });
-                        ui.end_row();
+                            ui.end_row();
+
+                            ui.label("Overlay");
+                            ui.horizontal(|ui| {
+                                let mut overlay = self.config.window.overlay;
+                                if ui
+                                    .checkbox(&mut overlay, "Float on top")
+                                    .on_hover_text(
+                                        "Stays visible over other windows and lets mouse clicks \
+                                         pass through to them while it is unfocused. Alt+Tab \
+                                         brings it back to the front for typing and clicking.",
+                                    )
+                                    .changed()
+                                {
+                                    self.config.window.overlay = overlay;
+                                    self.config_dirty = true;
+                                }
+                            });
+                            ui.end_row();
+                        }
 
                         ui.label("Split");
                         if ui
@@ -758,6 +818,9 @@ impl LiveChatApp {
     /// Commands are only emitted when the desired state changes, because
     /// `set_cursor_hittest` is a round trip to the display server.
     fn sync_overlay(&mut self, ctx: &egui::Context) {
+        if !DESKTOP_WINDOW_FEATURES {
+            return;
+        }
         let focused = ctx.input(|i| i.focused);
         let wanted = OverlayState {
             floating: self.config.window.overlay,
@@ -821,6 +884,13 @@ impl LiveChatApp {
         }
 
         self.header(ctx);
+        if TOUCH_KEYBOARD && self.keyboard_open {
+            match keyboard::show(ctx, &mut self.username_input) {
+                keyboard::Outcome::Submit => self.connect(ctx),
+                keyboard::Outcome::Close => self.keyboard_open = false,
+                keyboard::Outcome::None => {}
+            }
+        }
         self.settings_window(ctx);
         self.panels(ctx);
 

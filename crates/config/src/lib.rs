@@ -120,10 +120,30 @@ pub fn save_to(path: impl AsRef<Path>, config: &AppConfig) -> Result<(), ConfigE
 /// never stop the app from opening.
 #[must_use]
 pub fn load_or_default() -> AppConfig {
-    match load() {
-        Ok(config) => config,
+    match default_path() {
+        Ok(path) => load_or_default_from(path),
         Err(err) => {
             tracing::warn!(error = %err, "could not load config, using defaults");
+            AppConfig::default()
+        }
+    }
+}
+
+/// Load the configuration from an explicit `path`, falling back to defaults.
+///
+/// Used by platforms that receive their storage directory from the runtime
+/// instead of the XDG environment (the Android build), and handy in tests.
+#[must_use]
+pub fn load_or_default_from(path: impl AsRef<Path>) -> AppConfig {
+    let path = path.as_ref();
+    match load_from(path) {
+        Ok(config) => config,
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                path = %path.display(),
+                "could not load config, using defaults"
+            );
             AppConfig::default()
         }
     }
@@ -176,5 +196,31 @@ mod tests {
     fn default_path_ends_with_expected_file() {
         let path = default_path().expect("config dir exists");
         assert!(path.ends_with(Path::new(CONFIG_DIR_NAME).join(CONFIG_FILE_NAME)));
+    }
+
+    #[test]
+    fn load_or_default_from_reads_an_explicit_path() {
+        let dir = std::env::temp_dir().join(format!("lc-cfg-explicit-{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let mut config = AppConfig::default();
+        config.ui.layout.mode = LayoutMode::Vertical;
+        save_to(&path, &config).expect("save works");
+
+        assert_eq!(load_or_default_from(&path), config);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn load_or_default_from_falls_back_on_corruption() {
+        let dir = std::env::temp_dir().join(format!("lc-cfg-fallback-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "broken = = =").unwrap();
+
+        assert_eq!(load_or_default_from(&path), AppConfig::default());
+        // The broken file is left alone so the user can inspect it.
+        assert!(path.exists());
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

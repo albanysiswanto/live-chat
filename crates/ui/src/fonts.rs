@@ -34,6 +34,7 @@ const EMOJI_NAME: &str = "live-chat-emoji";
 /// Every entry is a plain `.ttf` file: epaint can open a `.ttc` collection but
 /// the CJK families are 19 MiB each, which is far too much memory to spend on
 /// the off chance that a nickname is in Chinese.
+#[cfg(not(target_os = "android"))]
 pub(crate) const SYSTEM_FALLBACKS: &[&str] = &[
     // U+1D400..U+1D7FF, the "fancy font" block nicknames are written in.
     "/usr/share/fonts/truetype/noto/NotoSansMath-Regular.ttf",
@@ -41,6 +42,19 @@ pub(crate) const SYSTEM_FALLBACKS: &[&str] = &[
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     // Arabic and Cyrillic again, for systems without DejaVu.
     "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+];
+
+/// Android ships its fonts in `/system/fonts` and none of the desktop paths
+/// exist there. Only the compact symbol and math faces are listed: the CJK
+/// collections would cost tens of megabytes for a rare nickname, so they are
+/// deliberately left out to keep the resident set small.
+#[cfg(target_os = "android")]
+pub(crate) const SYSTEM_FALLBACKS: &[&str] = &[
+    // U+1D400..U+1D7FF, the "fancy font" block nicknames are written in.
+    "/system/fonts/NotoSansMath-Regular.ttf",
+    // Arrows, dingbats, box drawing and other symbols.
+    "/system/fonts/NotoSansSymbols-Regular.ttf",
+    "/system/fonts/NotoSansSymbols2-Regular.ttf",
 ];
 
 /// Build the font definitions, using `fallbacks` as the system font candidates.

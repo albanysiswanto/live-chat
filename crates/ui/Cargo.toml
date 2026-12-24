@@ -7,7 +7,6 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 
 [dependencies]
 live-chat-core.workspace = true
@@ -17,8 +16,13 @@ dirs.workspace = true
 eframe.workspace = true
 egui.workspace = true
 image.workspace = true
-reqwest = { workspace = true, features = ["blocking"] }
 sha2.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+reqwest = { workspace = true, features = ["blocking", "rustls-tls"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+reqwest = { workspace = true, features = ["blocking", "native-tls"] }
 
