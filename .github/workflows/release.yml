@@ -254,8 +254,8 @@ jobs:
           cp incoming/linux/* incoming/android/* dist/
           cd dist
           rm -f SHA256SUMS.txt
-          find . -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort \
-            | xargs -r sha256sum > SHA256SUMS.txt
+          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\n' \
+            | LC_ALL=C sort | xargs -r sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Publish to GitHub Releases
