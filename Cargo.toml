@@ -39,7 +39,7 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 http = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 prost = "0.14"
-rand = "0.9"
+rand = "0.10"
 # Native TLS is enabled per target by the crates that need it: OpenSSL on
 # desktop, rustls (with webpki roots) on Android where OpenSSL is unavailable.
 reqwest = { version = "0.12", default-features = false, features = ["json"] }
