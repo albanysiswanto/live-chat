@@ -5,6 +5,61 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-24
+
+### Added
+
+- **Android APK release** — a new `live-chat-android` crate packages the same
+  core, config, TikTok adapter and egui UI as an Android `NativeActivity`
+  (`cdylib`), built with `cargo-apk2` into one signed universal APK
+  (`live-chat-0.3.0-android.apk`) for Android 7.0+ (API 24, target SDK 34)
+  containing `arm64-v8a`, `armeabi-v7a` and `x86_64` native libraries.
+  Package id: `io.github.albanysiswanto.livechat`.
+- **Android touch keyboard** — Android's `winit` backend does not deliver
+  system soft-keyboard text events to egui, so tapping the username field
+  opens a compact in-app keyboard (letters, digits, `_`, `.`, `Del`, `Clear`,
+  `Done`). It is compiled in only for Android (`TOUCH_KEYBOARD`) and has its
+  own unit tests.
+- **Android private storage** — settings are stored under the app's private
+  files directory (`files/live-chat/config.toml`) and avatars are cached in
+  `files/live-chat/avatars/`; no external storage permission is requested.
+  A first run on Android defaults to the vertical layout for phone screens.
+- **Android logging** — `tracing` is routed through `android_logger` to logcat
+  with the tag `live-chat` at `Info` level.
+- **Android fonts** — the font stack falls back to `/system/fonts` math and
+  symbol faces (skipping the multi-megabyte CJK collections to keep RAM small).
+- **CI Android job** — `ci.yml` installs the three Android Rust targets and
+  JDK 17, runs Android-target `clippy -D warnings`, builds a debug APK and
+  verifies it with `scripts/check-android-apk.sh`.
+- **Signed release APK** — `release.yml` builds and signs the release APK with
+  keystore secrets, verifies manifest/version/signature/ABIs, publishes it to
+  GitHub Releases alongside the Linux tarball, `.deb` and AppImage, and combines
+  all artefacts in one `SHA256SUMS.txt`.
+- **Application icon** — `docs/icon.png` (Linux `.deb` and AppImage) and
+  mipmap launcher icons (`mdpi` to `xxxhdpi`) for Android.
+
+### Changed
+
+- **`0.3.0` / Debian revision `1`** — `0.3.0-1` supersedes `0.2.2-1` on Linux;
+  installing it over an old copy keeps the existing settings.
+- **TLS per platform** — Android builds use `rustls` (with webpki roots) for
+  both HTTP and WebSocket traffic instead of OpenSSL/native-tls, so the APK
+  needs no system TLS libraries. Desktop builds keep native-tls.
+- **Overlay and opacity are desktop-only** — they rely on window-manager
+  features Android does not expose, so Android hides those controls and forces
+  `overlay = false`, `opacity = 1.0`.
+- **README** — documents Android install (`adb` and sideloading), updating an
+  already-installed APK, app-private configuration paths, Android build from
+  source, permissions and troubleshooting.
+
+### Fixed
+
+- Release workflows now explicitly select the signed APK and ignore the
+  intermediate `*-unaligned.apk`, so `apksigner` verification cannot pick an
+  unsigned file.
+- Android builds pin JDK 17 because build-tools 34's D8 rejects Java 21 class
+  files (`Unsupported class file major version 65`).
+
 ## [0.2.2] - 2026-12-10
 
 ### Added
@@ -242,7 +297,9 @@ First public release. Everything below is new.
 - Reading only: the app cannot send chat.
 - The TikTok webcast protocol is unofficial and may break without notice.
 
-[Unreleased]: https://github.com/albanysiswanto/live-chat/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/albanysiswanto/live-chat/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/albanysiswanto/live-chat/releases/tag/v0.3.0
+[0.2.2]: https://github.com/albanysiswanto/live-chat/releases/tag/v0.2.2
 [0.2.1]: https://github.com/albanysiswanto/live-chat/releases/tag/v0.2.1
 [0.2.0]: https://github.com/albanysiswanto/live-chat/releases/tag/v0.2.0
 [0.1.0]: https://github.com/albanysiswanto/live-chat/releases/tag/v0.1.0

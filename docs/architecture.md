@@ -9,11 +9,11 @@
 ## Crates
 
 ```
-live-chat (bin)
-├── live-chat-ui      egui front-end
-│   ├── live-chat-config
-│   └── live-chat-core
-├── live-chat-tiktok  TikTok adapter
+live-chat (desktop bin)          live-chat-android (cdylib, cargo-apk2)
+├── live-chat-ui                 ├── live-chat-ui
+│   ├── live-chat-config         ├── live-chat-config
+│   └── live-chat-core           ├── live-chat-tiktok
+├── live-chat-tiktok             └── live-chat-core
 │   └── live-chat-core
 └── live-chat-config
 ```
@@ -50,6 +50,22 @@ enforced by the manifest, not by convention.
 value (clamps the font scale, opacity and split ratio, repairs the panel order)
 so a hand-edited or corrupted file can never produce an unusable window.
 
+### `live-chat-android`
+
+A thin entry point compiled only for Android (`#![cfg(target_os = "android")]`).
+It exports `android_main` for `android-activity`'s `NativeActivity`, initialises
+`android_logger` (logcat tag `live-chat`, `Info`), derives the config and avatar
+cache paths from the app's private files directory (`files/live-chat/`), forces
+the desktop-only `overlay`/`opacity` settings off, defaults the first run to a
+vertical layout, and calls `eframe::run_native` with `NativeOptions::android_app`
+and no depth, stencil or MSAA buffers. `cargo-apk2` reads the manifest metadata
+in `crates/android/Cargo.toml` (package id, SDK levels, permissions, launcher
+activity, icon).
+
+Platform TLS differs by target so the APK has no OpenSSL dependency: Android
+crates enable `rustls` (+ webpki roots) on `reqwest` and `tokio-tungstenite`,
+while desktop builds keep `native-tls`.
+
 ### `live-chat-ui`
 
 | Module | Responsibility |
@@ -62,6 +78,7 @@ so a hand-edited or corrupted file can never produce an unusable window.
 | `avatar` | `AvatarCache` — memory textures + disk cache + placeholders |
 | `connection` | `ConnectionController` — owns the Tokio runtime and the task |
 | `demo` | `DemoSource` — scripted stream for `--demo` |
+| `keyboard` | Android-only touch keyboard for the username field (compiled out on desktop) |
 
 ## Data flow
 
@@ -120,6 +137,12 @@ so a network blip does not wipe the viewer count, likes or diamonds.
   read-only pages: page-cache backed, shared between processes and free of
   anonymous RSS. Only the glyphs that are actually drawn are rasterised into
   the atlas, and the atlas grows on demand.
+* Android font fallbacks are limited to the compact `/system/fonts` math and
+  symbol faces; the CJK `.ttc` collections are deliberately skipped because
+  loading one would add tens of megabytes of resident memory for a rare
+  nickname.
+* Android builds ask `eframe` for no depth, stencil or MSAA buffers just like
+  the desktop build, and compile out the overlay/opacity controls.
 
 ## Layout rules
 
@@ -188,6 +211,26 @@ round-trips to the display server otherwise.
 X11 restores the full input shape on resize, so the overlay can still be resized
 while it is click-through. On a compositor that refuses either operation `winit`
 logs a warning and the window keeps normal behaviour; nothing panics.
+
+## Android specifics
+
+* **Storage** — Android has no XDG paths. `LiveChatApp` receives the config path
+  and cache directory through `set_config_path` / `set_cache_dir`, so the UI
+  crate never hard-codes a platform path. On Android they resolve to
+  `<app files dir>/live-chat/config.toml` and `.../avatars/`.
+* **Touch keyboard** — the window toolkit (`winit` 0.30's Android backend) emits
+  touch, key and resize events but no `WindowEvent::Ime` or `InputConnection`
+  text, so the username field uses a `Button` that toggles an in-app egui
+  keyboard (`TOUCH_KEYBOARD = cfg!(target_os = "android")`) instead of a
+  `TextEdit`. Desktop builds keep the native `TextEdit`.
+* **Desktop-only features** — `DESKTOP_WINDOW_FEATURES` gates the opacity slider
+  and the overlay toggle, and the overlay state sync is skipped on Android.
+  Theme selection, layouts, chat/gifts feeds, refresh, notices and statistics
+  work identically.
+* **Signing** — release APKs are signed by `cargo-apk2` from the
+  `CARGO_APK_RELEASE_KEYSTORE` / `CARGO_APK_RELEASE_KEYSTORE_PASSWORD`
+  environment variables (GitHub secrets in the release workflow). The keystore
+  is never committed.
 
 ## Error handling
 

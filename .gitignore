@@ -4,3 +4,9 @@
 *.profraw
 lcov.info
 /dist
+
+# Android build outputs and signing material
+*.keystore
+*.jks
+local.properties
+.cxx/
