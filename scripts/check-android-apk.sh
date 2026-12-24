@@ -65,8 +65,9 @@ expect "versionName must be $version" \
     "^package: .*versionName='${version//./\\.}'"
 expect "versionCode must be present" \
     "^package: .*versionCode='[0-9]+'"
+# build-tools 34 prints `sdkVersion`, build-tools 35+ print `minSdkVersion`.
 expect "minSdkVersion must be 24" \
-    "^sdkVersion:'24'"
+    "^(minSdkVersion|sdkVersion):'24'"
 expect "targetSdkVersion must be 34" \
     "^targetSdkVersion:'34'"
 expect "application label must be Live Chat Reader" \
